@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.75"
+APP_VERSION = "8.76"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -326,13 +326,38 @@ class MacroLockAnalyzerApp:
             self.root.after(0, lambda: self.set_status("Baixando atualização...", 10))
             tmp = tempfile.mktemp(suffix=".exe")
 
-            def _report(n, bs, total):
-                if total > 0:
-                    pct = min(90, int(n * bs / total * 90))
-                    self.root.after(0, lambda p=pct: self.set_status(
-                        f"Baixando... {p}%", p))
-
-            urllib.request.urlretrieve(dl_url, tmp, reporthook=_report)
+            # Download com retry (até 3 tentativas) e timeout estendido
+            max_tries = 3
+            for attempt in range(1, max_tries + 1):
+                try:
+                    self.root.after(0, lambda a=attempt: self.set_status(
+                        f"Baixando... tentativa {a}/{max_tries}", 10))
+                    req = urllib.request.Request(
+                        dl_url, headers={"User-Agent": "UmbrelaAnalytics"})
+                    with urllib.request.urlopen(req, timeout=120) as resp:
+                        total = int(resp.headers.get("Content-Length", 0))
+                        downloaded = 0
+                        chunk = 65536
+                        with open(tmp, "wb") as f:
+                            while True:
+                                data = resp.read(chunk)
+                                if not data:
+                                    break
+                                f.write(data)
+                                downloaded += len(data)
+                                if total > 0:
+                                    pct = min(90, int(downloaded / total * 90))
+                                    self.root.after(0, lambda p=pct: self.set_status(
+                                        f"Baixando... {p}%", p))
+                    # Verificar tamanho mínimo (> 5 MB)
+                    if os.path.getsize(tmp) < 5_000_000:
+                        raise IOError("Arquivo baixado incompleto.")
+                    break  # sucesso
+                except Exception as e_dl:
+                    if attempt == max_tries:
+                        raise
+                    self.root.after(0, lambda err=str(e_dl): self.set_status(
+                        f"Erro ao baixar, tentando novamente... ({err[:40]})", 5))
             self.root.after(0, lambda: self.set_status("Instalando...", 95))
 
             # Executa o Setup com /VERYSILENT — força fechamento e reinstala
