@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.73"
+APP_VERSION = "8.74"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -6616,6 +6616,21 @@ class MacroLockAnalyzerApp:
             out_path.unlink()
         workbook = xlsxwriter.Workbook(str(out_path))
 
+        # ── Coleta usuários/datas únicos para abas dinâmicas ──────────────
+        _all_users_list = sorted(set(str(r[2]) for r in main_rows if r[2]))
+        _n_u = len(_all_users_list)
+        _all_dates_list, _last_date_str, _n_d = [], "", 0
+        if is_diario:
+            _all_dates_list = sorted(set(str(r[0]) for r in main_rows if r[0]))
+            _last_date_str  = _all_dates_list[-1] if _all_dates_list else ""
+            _n_d = len(_all_dates_list)
+
+        # ── Cria abas na ordem de exibição ────────────────────────────────
+        resumo = workbook.add_worksheet("Informações")
+        wd     = workbook.add_worksheet("Osciosidade Diario")
+        wm     = workbook.add_worksheet("Osciosidade_Mensal")
+        ws     = workbook.add_worksheet("Ociosidade")
+
         # Formatos
         title_fmt  = workbook.add_format({"bold": True, "font_size": 14, "font_color": "#1F4E78"})
         hdr_fmt    = workbook.add_format({"bold": True, "bg_color": "#1F4E78", "font_color": "white",
@@ -6630,15 +6645,13 @@ class MacroLockAnalyzerApp:
                                           "num_format": "0.0", "valign": "vcenter"})
         bad_fmt    = workbook.add_format({"border": 1, "bg_color": "#FFC7CE", "font_color": "#9C0006",
                                           "num_format": "0.0", "valign": "vcenter"})
-        # Azul para upload/download
         upload_fmt = workbook.add_format({"border": 1, "bg_color": "#DDEEFF", "font_color": "#1A5276",
                                           "num_format": "0.0", "valign": "vcenter"})
         meta_fmt   = workbook.add_format({"bold": True, "bg_color": "#D6E4F7", "font_color": "#1F4E78",
                                           "border": 1})
         val_fmt    = workbook.add_format({"border": 1})
 
-        # ── Aba 1: Dados ─────────────────────────────────────────────────
-        ws = workbook.add_worksheet("Ociosidade")
+        # ── Aba: Ociosidade (dados brutos) ────────────────────────────────
         ws.freeze_panes(2, 0)
         ws.autofilter(1, 0, 1, len(columns) - 1)
         ws.set_row(0, 22)
@@ -6715,75 +6728,136 @@ class MacroLockAnalyzerApp:
                     ws.write(ri, ci, v, normal_fmt)
             self.progress_value.set(40 + (ri / max(total, 1)) * 30)
 
-        # ── Aba 2: Ranking + Gráfico ──────────────────────────────────────
+        # ── Aba: Osciosidade Diario (seletor de data + ranking dinâmico) ──
         ranking_rows = con.execute(q_ranking).fetchall()
+        n_rank = len(ranking_rows)
 
-        wg = workbook.add_worksheet("Ranking_Gráfico")
-        wg.set_column(0, 0, 32)
-        wg.set_column(1, 1, 18)
-        wg.set_row(0, 22)
+        _lbl_dark = workbook.add_format({"bold": True, "bg_color": "#1F4E78", "font_color": "white",
+                                         "border": 1, "align": "center"})
+        _val_hi   = workbook.add_format({"bold": True, "font_color": "#1F4E78", "border": 1,
+                                         "bg_color": "#EBF3FB"})
+        _inst_fmt = workbook.add_format({"italic": True, "font_color": "#555555", "font_size": 9})
+        _helper_h = workbook.add_format({"bold": True, "bg_color": "#CCCCCC", "border": 1,
+                                         "font_size": 8})
+        _stripe_e = workbook.add_format({"border": 1, "bg_color": "#F0F5FB", "valign": "vcenter"})
+        _stripe_o = workbook.add_format({"border": 1, "valign": "vcenter"})
+        _stripe_ne= workbook.add_format({"border": 1, "bg_color": "#F0F5FB", "num_format": "0.00",
+                                         "valign": "vcenter"})
+        _stripe_no= workbook.add_format({"border": 1, "num_format": "0.00", "valign": "vcenter"})
 
-        wg.merge_range(0, 0, 0, 1, "Ranking de Ociosidade por Funcionário (Total de Horas)", title_fmt)
-        wg.write(1, 0, "Usuário", hdr_fmt)
-        wg.write(1, 1, "Total Ocioso (h)", hdr_fmt)
+        if is_diario and _all_dates_list:
+            _p_col, _q_col, _u_col = 15, 16, 20
+            _p_range = f"$P$2:$P${_n_u + 1}"
+            _q_range = f"$Q$2:$Q${_n_u + 1}"
 
-        rank_hdr_fmt  = workbook.add_format({"bold": True, "bg_color": "#E8EEFC", "border": 1,
-                                              "num_format": "0.00"})
-        for ri, (usuario, horas) in enumerate(ranking_rows, start=2):
-            wg.write(ri, 0, usuario or "", normal_fmt)
-            wg.write(ri, 1, float(horas) if horas is not None else 0.0, num2_fmt)
+            wd.set_column(0, 0, 32); wd.set_column(1, 2, 16)
+            wd.set_column(3, 14, 0)
+            wd.set_column(_p_col, _p_col, 20); wd.set_column(_q_col, _q_col, 15)
+            wd.set_column(_u_col, _u_col, 14)
+            wd.set_row(0, 22); wd.set_row(3, 24)
 
-        n = len(ranking_rows)
+            wd.merge_range(0, 0, 0, 10, "Ranking Diário de Ociosidade", title_fmt)
+            wd.merge_range(1, 0, 1, 10,
+                "Selecione uma data para visualizar quem acumulou mais tempo na coluna Horas, do maior para o menor.",
+                _inst_fmt)
 
-        # Gráfico de barras horizontais
-        chart = workbook.add_chart({"type": "bar"})
-        chart.set_title({"name": "Funcionários com maior tempo de ociosidade"})
-        chart.set_x_axis({"name": "Horas ociosas"})
-        chart.set_y_axis({"name": "Usuário"})
-        chart.set_legend({"none": True})
-        chart.set_size({"width": 720, "height": max(300, n * 28 + 80)})
-        chart.set_style(10)
+            wd.write(3, 0, "Data selecionada", _lbl_dark)
+            wd.write(3, 1, _last_date_str, _val_hi)
+            wd.write(3, 3, "Mais ocioso",    _lbl_dark)
+            wd.write_formula(3, 4, f'=IFERROR(INDEX({_p_range},MATCH(MAX({_q_range}),{_q_range},0)),"")', _val_hi)
+            wd.write(3, 6, "Maior tempo",    _lbl_dark)
+            wd.write_formula(3, 7, f'=IFERROR(TEXT(MAX({_q_range})/24,"hh:mm:ss"),"")', _val_hi)
+            wd.write(3, 9, "Usuários no dia", _lbl_dark)
+            wd.write_formula(3, 10, '=COUNTIF(Ociosidade!$A:$A,$B$4)', _val_hi)
 
-        if n > 0:
-            chart.add_series({
-                "name":       "Ocioso (h)",
-                "categories": ["Ranking_Gráfico", 2, 0, 1 + n, 0],
-                "values":     ["Ranking_Gráfico", 2, 1, 1 + n, 1],
-                "fill":       {"color": "#C0392B"},
-                "data_labels": {"value": True, "num_format": "0.00"},
+            wd.data_validation(3, 1, 3, 1, {
+                "validate": "list", "source": f"=$U$2:$U${_n_d + 1}",
+                "input_title": "Data", "input_message": "Escolha uma data da lista"
             })
 
-        wg.insert_chart(2 + n + 2, 0, chart)
+            wd.write(5, 0, "Usuário",      hdr_fmt)
+            wd.write(5, 1, "Tempo ocioso", hdr_fmt)
+            wd.write(5, 2, "Horas",        hdr_fmt)
 
-        # ── Aba 3: Informações ────────────────────────────────────────────
-        resumo = workbook.add_worksheet("Informações")
-        resumo.set_column(0, 0, 34)
-        resumo.set_column(1, 1, 45)
+            for _ri in range(_n_u):
+                _k = _ri + 1; _r = 6 + _ri
+                _sf = _stripe_e if _ri % 2 == 0 else _stripe_o
+                _nf = _stripe_ne if _ri % 2 == 0 else _stripe_no
+                wd.write_formula(_r, 0, f'=IFERROR(INDEX({_p_range},MATCH(LARGE({_q_range},{_k}),{_q_range},0)),"")', _sf)
+                wd.write_formula(_r, 1, f'=IFERROR(TEXT(LARGE({_q_range},{_k})/24,"hh:mm:ss"),"")', _sf)
+                wd.write_formula(_r, 2, f'=IFERROR(LARGE({_q_range},{_k}),"")', _nf)
+
+            wd.write(0, _p_col, "Usuário",          _helper_h)
+            wd.write(0, _q_col, "Total (h) p/data", _helper_h)
+            for _ui, _uname in enumerate(_all_users_list):
+                _er = _ui + 2
+                wd.write(_ui + 1, _p_col, _uname, normal_fmt)
+                wd.write_formula(_ui + 1, _q_col,
+                    f"=SUMIFS(Ociosidade!$D:$D,Ociosidade!$A:$A,$B$4,Ociosidade!$C:$C,$P${_er})",
+                    num2_fmt)
+            wd.write(0, _u_col, "Datas", _helper_h)
+            for _di, _dstr in enumerate(_all_dates_list):
+                wd.write(_di + 1, _u_col, _dstr, normal_fmt)
+        else:
+            wd.merge_range(0, 0, 0, 2,
+                "Osciosidade Diário – disponível apenas no relatório diário", title_fmt)
+
+        # ── Aba: Osciosidade_Mensal (ranking acumulado + gráfico) ─────────
+        wm.set_column(0, 0, 32); wm.set_column(1, 1, 16); wm.set_column(2, 2, 12)
+        wm.set_row(0, 22)
+        wm.merge_range(0, 0, 0, 2, "Ranking de Tempo Acumulado por Usuário", title_fmt)
+        wm.write(1, 0, "Usuário",     hdr_fmt)
+        wm.write(1, 1, "Tempo total", hdr_fmt)
+        wm.write(1, 2, "Total (h)",   hdr_fmt)
+        for _ri, (_uname, _horas) in enumerate(ranking_rows, start=2):
+            _h = float(_horas) if _horas is not None else 0.0
+            _ts = int(_h * 3600)
+            wm.write(_ri, 0, _uname or "", normal_fmt)
+            wm.write(_ri, 1, f"{_ts//3600}:{(_ts%3600)//60:02d}:{_ts%60:02d}", normal_fmt)
+            wm.write(_ri, 2, _h, num2_fmt)
+        _chart_m = workbook.add_chart({"type": "bar"})
+        _chart_m.set_title({"name": "Funcionários com maior tempo de ociosidade"})
+        _chart_m.set_x_axis({"name": "Horas ociosas"})
+        _chart_m.set_y_axis({"name": "Usuário"})
+        _chart_m.set_legend({"none": True})
+        _chart_m.set_size({"width": 720, "height": max(300, n_rank * 28 + 80)})
+        _chart_m.set_style(10)
+        if n_rank > 0:
+            _chart_m.add_series({
+                "name": "Ocioso (h)",
+                "categories": ["Osciosidade_Mensal", 2, 0, 1 + n_rank, 0],
+                "values":     ["Osciosidade_Mensal", 2, 2, 1 + n_rank, 2],
+                "fill": {"color": "#1F4E78"},
+                "data_labels": {"value": True, "num_format": "0.00"},
+            })
+        wm.insert_chart(3 + n_rank, 0, _chart_m)
+
+        # ── Aba: Informações ──────────────────────────────────────────────
+        resumo.set_column(0, 0, 34); resumo.set_column(1, 1, 45)
         resumo.write(0, 0, "Ociosidade – Macro Lock Analytics", title_fmt)
         infos = [
-            ("Tipo",                    report_name),
-            ("Gerado em",               datetime.now().strftime("%d/%m/%Y %H:%M:%S")),
-            ("Janelas comerciais",      "08:00–12:00 e 13:00–17:00 (Seg–Sex)"),
-            ("Esperado por dia útil",   "8 horas"),
-            ("Total de linhas",         total),
-            ("Filtro usuário",          self.report_user.get().strip() or "Todos"),
-            ("Data inicial",            self.report_date_start.get().strip() or "Toda a base"),
-            ("Data final",              self.report_date_end.get().strip() or "Toda a base"),
+            ("Tipo",                   report_name),
+            ("Gerado em",              datetime.now().strftime("%d/%m/%Y %H:%M:%S")),
+            ("Janelas comerciais",     "08:00–12:00 e 13:00–17:00 (Seg–Sex)"),
+            ("Esperado por dia útil",  "8 horas"),
+            ("Total de linhas",        total),
+            ("Filtro usuário",         self.report_user.get().strip() or "Todos"),
+            ("Data inicial",           self.report_date_start.get().strip() or "Toda a base"),
+            ("Data final",             self.report_date_end.get().strip() or "Toda a base"),
         ]
         for i, (k, v) in enumerate(infos, start=2):
-            resumo.write(i, 0, k, meta_fmt)
-            resumo.write(i, 1, v, val_fmt)
-
+            resumo.write(i, 0, k, meta_fmt); resumo.write(i, 1, v, val_fmt)
         r0 = len(infos) + 4
-        resumo.write(r0, 0, "Legenda % Ocioso:", title_fmt)
+        resumo.write(r0,   0, "Legenda % Ocioso:", title_fmt)
         resumo.write(r0+1, 0, "< 25%           →  verde  (baixa ociosidade)", ok_fmt)
         resumo.write(r0+2, 0, "25–59%          →  amarelo (atenção)", warn_fmt)
         resumo.write(r0+3, 0, "≥ 60%           →  vermelho (alta ociosidade)", bad_fmt)
-        upload_leg = workbook.add_format({"border": 1, "bg_color": "#DDEEFF",
-                                          "font_color": "#1A5276", "bold": True})
-        resumo.write(r0+4, 0, "≥ 25% + upload  →  azul (aguardando upload/download de arquivo)", upload_leg)
+        _upload_leg = workbook.add_format({"border": 1, "bg_color": "#DDEEFF",
+                                           "font_color": "#1A5276", "bold": True})
+        resumo.write(r0+4, 0, "≥ 25% + upload  →  azul (aguardando upload/download de arquivo)",
+                     _upload_leg)
 
-        self.write_log(f"Ociosidade: {total} linhas  |  Ranking: {n} usuários  |  Arquivo: {out_path.name}")
+        self.write_log(f"Ociosidade: {total} linhas  |  Ranking: {n_rank} usuários  |  Arquivo: {out_path.name}")
         workbook.close()
 
     def _export_query_to_xlsx(self, con, query: str, params: list, columns: list, out_path: Path, report_name: str, total_rows: int, color_weekend: bool = False, add_dashboard: bool = False):
