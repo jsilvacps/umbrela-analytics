@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.74"
+APP_VERSION = "8.75"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -5890,7 +5890,30 @@ class MacroLockAnalyzerApp:
         db_path = output_dir / "base_macro_lock.duckdb"
         if not db_path.exists():
             raise RuntimeError(f"Base tratada não encontrada. Primeiro processe o CSV.\n\nEsperado em:\n{db_path}")
-        con = duckdb.connect(str(db_path))
+        try:
+            con = duckdb.connect(str(db_path))
+        except Exception as e:
+            err = str(e)
+            if "version number" in err.lower() or "io error" in err.lower():
+                # Base incompatível (criada por versão mais nova do DuckDB)
+                resp = messagebox.askyesno(
+                    "Base incompatível",
+                    "A base de dados foi criada por uma versão incompatível do DuckDB e não pode ser lida.\n\n"
+                    "Deseja deletar a base antiga e reimportar o CSV agora?\n\n"
+                    f"Arquivo: {db_path}",
+                    parent=self.root
+                )
+                if resp:
+                    try:
+                        db_path.unlink()
+                    except Exception as ex2:
+                        raise RuntimeError(f"Não foi possível deletar a base:\n{db_path}\n\nErro: {ex2}")
+                    raise RuntimeError("Base antiga removida. Vá em 'Processar' e reimporte o CSV.")
+                raise RuntimeError(
+                    "Base incompatível com a versão atual do DuckDB.\n\n"
+                    "Solução: vá em 'Processar', reimporte o CSV e gere o relatório novamente."
+                )
+            raise
         try:
             con.execute("SELECT 1 FROM tratado LIMIT 1")
         except Exception:
