@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.76"
+APP_VERSION = "8.77"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -6333,9 +6333,15 @@ class MacroLockAnalyzerApp:
                 params.append(like)
             where = "(" + " OR ".join(clauses) + ")"
         elif report_type in ("ociosidade_diario", "ociosidade_mensal"):
-            # Filtra somente dias úteis; as janelas de horário são aplicadas
-            # como CASE dentro do SELECT para não excluir dias com pouca atividade
-            where = "CAST(strftime(DataHoraTs, '%w') AS INTEGER) BETWEEN 1 AND 5"
+            # Filtra somente dias úteis (Seg-Sex) e janelas comerciais 08-12h e 13-17h
+            where = (
+                "CAST(strftime(DataHoraTs, '%w') AS INTEGER) BETWEEN 1 AND 5"
+                " AND ("
+                "(CAST(DataHoraTs AS TIME) >= TIME '08:00:00' AND CAST(DataHoraTs AS TIME) < TIME '12:00:00')"
+                " OR "
+                "(CAST(DataHoraTs AS TIME) >= TIME '13:00:00' AND CAST(DataHoraTs AS TIME) < TIME '17:00:00')"
+                ")"
+            )
         else:
             raise ValueError("Tipo de relatório inválido.")
 
