@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.83"
+APP_VERSION = "8.84"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -6666,11 +6666,12 @@ class MacroLockAnalyzerApp:
             FROM (
                 SELECT Data, Usuario,
                     CAST(SUM(CASE
-                        WHEN (CAST(DataHoraTs AS TIME) >= TIME '08:00:00'
+                        WHEN Status = 'Ativo' AND (
+                            (CAST(DataHoraTs AS TIME) >= TIME '08:00:00'
                               AND CAST(DataHoraTs AS TIME) < TIME '12:00:00')
                           OR (CAST(DataHoraTs AS TIME) >= TIME '13:00:00'
                               AND CAST(DataHoraTs AS TIME) < TIME '17:00:00')
-                        THEN COALESCE(DuracaoSegundos, 0) ELSE 0
+                        ) THEN COALESCE(DuracaoSegundos, 0) ELSE 0
                     END) AS DOUBLE) AS ativo_s
                 FROM oci_tmp
                 GROUP BY Data, Usuario
