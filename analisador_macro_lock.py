@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.78"
+APP_VERSION = "8.79"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -6873,8 +6873,45 @@ class MacroLockAnalyzerApp:
             for _di, _dstr in enumerate(_all_dates_list):
                 wd.write(_di + 1, _u_col, _dstr, normal_fmt)
         else:
-            wd.merge_range(0, 0, 0, 2,
-                "Osciosidade Diário – disponível apenas no relatório diário", title_fmt)
+            # No relatório mensal, ainda gera o breakdown diário completo
+            q_diario_no_mensal = f"""
+                SELECT Data, DiaSemana, Usuario,
+                    CAST(GREATEST(0, {BUSINESS_SECONDS_PER_DAY} - CAST({case_ativo} AS BIGINT)) AS BIGINT) AS Ocioso_s,
+                    CAST(LEAST(100.0, CAST({case_ativo} AS BIGINT) * 100.0 / {BUSINESS_SECONDS_PER_DAY})
+                         AS DECIMAL(10,1)) AS Perc_Ativo,
+                    CAST(GREATEST(0.0, ({BUSINESS_SECONDS_PER_DAY} - CAST({case_ativo} AS BIGINT))
+                         * 100.0 / {BUSINESS_SECONDS_PER_DAY}) AS DECIMAL(10,1)) AS Perc_Ocioso
+                FROM oci_tmp
+                GROUP BY Data, DiaSemana, Usuario
+                ORDER BY Data, Usuario
+            """
+            diario_rows = con.execute(q_diario_no_mensal).fetchall()
+
+            wd.set_column(0, 0, 14); wd.set_column(1, 1, 16); wd.set_column(2, 2, 28)
+            wd.set_column(3, 3, 14); wd.set_column(4, 4, 11); wd.set_column(5, 5, 11)
+            wd.set_row(0, 22); wd.set_row(1, 30)
+            wd.merge_range(0, 0, 0, 5, "Osciosidade Diária (detalhe do período mensal)", title_fmt)
+            wd.write(1, 0, "Data",        hdr_fmt)
+            wd.write(1, 1, "Dia",         hdr_fmt)
+            wd.write(1, 2, "Usuário",     hdr_fmt)
+            wd.write(1, 3, "Ocioso",      hdr_fmt)
+            wd.write(1, 4, "% Ativo",     hdr_fmt)
+            wd.write(1, 5, "% Ocioso",    hdr_fmt)
+            wd.freeze_panes(2, 0)
+            wd.autofilter(1, 0, 1, 5)
+            time_fmt = workbook.add_format({"border": 1, "valign": "vcenter", "font_name": "Courier New"})
+            for _ri, (_data, _dia, _usu, _oc_s, _pa, _po) in enumerate(diario_rows, start=2):
+                _s = int(_oc_s) if _oc_s else 0
+                _hms = f"{_s // 3600:02d}:{(_s % 3600) // 60:02d}:{_s % 60:02d}"
+                _pof = float(_po) if _po is not None else 0.0
+                _stripe = workbook.add_format({"border": 1, "bg_color": "#F0F5FB" if _ri % 2 == 0 else "#FFFFFF", "valign": "vcenter"})
+                _pf = ok_fmt if _pof < 25 else (warn_fmt if _pof < 60 else bad_fmt)
+                wd.write(_ri, 0, str(_data or ""),  _stripe)
+                wd.write(_ri, 1, str(_dia or ""),   _stripe)
+                wd.write(_ri, 2, str(_usu or ""),   _stripe)
+                wd.write(_ri, 3, _hms,              time_fmt)
+                wd.write(_ri, 4, float(_pa) if _pa is not None else 0.0, pct_fmt)
+                wd.write(_ri, 5, _pof,              _pf)
 
         # ── Aba: Osciosidade_Mensal (ranking acumulado + gráfico) ─────────
         wm.set_column(0, 0, 32); wm.set_column(1, 1, 16); wm.set_column(2, 2, 12)
@@ -6918,6 +6955,11 @@ class MacroLockAnalyzerApp:
             ("Filtro usuário",         self.report_user.get().strip() or "Todos"),
             ("Data inicial",           self.report_date_start.get().strip() or "Toda a base"),
             ("Data final",             self.report_date_end.get().strip() or "Toda a base"),
+            ("",                       ""),
+            ("Sobre 'Dias Úteis'",     "Conta apenas os dias em que o usuário teve atividade registrada"),
+            ("",                       "dentro das janelas comerciais (08–12h e 13–17h, Seg–Sex)."),
+            ("",                       "Usuários com menos dias = ausências, home office sem registro ou"),
+            ("",                       "entradas somente fora do horário comercial."),
         ]
         for i, (k, v) in enumerate(infos, start=2):
             resumo.write(i, 0, k, meta_fmt); resumo.write(i, 1, v, val_fmt)
