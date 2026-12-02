@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.82"
+APP_VERSION = "8.83"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -3247,6 +3247,15 @@ class MacroLockAnalyzerApp:
                 cat  = rec.get("category",  rec.get("categoryName", rec.get("tag", "")))
                 act  = rec.get("text",      rec.get("activity", rec.get("title", rec.get("window", ""))))
                 app  = rec.get("app",       rec.get("process", rec.get("application", "")))
+                # Deriva Status da Atividade quando a API não retorna o campo status
+                if not stat:
+                    act_up = (act or cat or "").upper()
+                    if "(IDLE)" in act_up:
+                        stat = "Ocioso"
+                    elif any(k in act_up for k in ("OFFLINE", "[LOCK", "LOGIN", "LOGOUT", "BLOQUEADO")):
+                        stat = "Offline"
+                    else:
+                        stat = "Ativo"
                 return ";".join(_esc(v) for v in [ts, comp, user, stat, dur, cat, act, app])
 
             # Recolhe computadores selecionados individualmente
