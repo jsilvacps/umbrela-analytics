@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.77"
+APP_VERSION = "8.78"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -5851,7 +5851,17 @@ class MacroLockAnalyzerApp:
                     ) AS Periodo,
                     {equip_col}::VARCHAR  AS Equipamento,
                     {usuario_col}::VARCHAR AS Usuario,
-                    {status_col}::VARCHAR AS Status,
+                    CASE
+                        WHEN upper(trim(coalesce({status_col}::VARCHAR, ''))) LIKE '%OFFLINE%'
+                          OR upper(trim(coalesce({status_col}::VARCHAR, ''))) LIKE '%LOCK%'
+                          OR upper(trim(coalesce({status_col}::VARCHAR, ''))) LIKE '%BLOQUEADO%'
+                          OR upper(trim(coalesce({status_col}::VARCHAR, ''))) IN ('LOGIN','LOGOUT','[LOCK.LOGIN]','[LOCK.LOGOUT]')
+                        THEN 'Offline'
+                        WHEN upper(trim(coalesce({status_col}::VARCHAR, ''))) LIKE '%OCIOSO%'
+                          OR upper(trim(coalesce({status_col}::VARCHAR, ''))) LIKE '%IDLE%'
+                        THEN 'Ocioso'
+                        ELSE 'Ativo'
+                    END AS Status,
                     {aplicativo_col}::VARCHAR AS Aplicativo,
                     {campo_col}::VARCHAR  AS CampoExtra,
                     {janela_col}::VARCHAR AS JanelaEvento,
@@ -6189,7 +6199,17 @@ class MacroLockAnalyzerApp:
                     END AS Periodo,
                     Equipamento,
                     Usuario,
-                    Status,
+                    CASE
+                        WHEN upper(trim(coalesce(Status, ''))) LIKE '%OFFLINE%'
+                          OR upper(trim(coalesce(Status, ''))) LIKE '%LOCK%'
+                          OR upper(trim(coalesce(Status, ''))) LIKE '%BLOQUEADO%'
+                          OR upper(trim(coalesce(Status, ''))) IN ('LOGIN','LOGOUT','[LOCK.LOGIN]','[LOCK.LOGOUT]')
+                        THEN 'Offline'
+                        WHEN upper(trim(coalesce(Status, ''))) LIKE '%OCIOSO%'
+                          OR upper(trim(coalesce(Status, ''))) LIKE '%IDLE%'
+                        THEN 'Ocioso'
+                        ELSE 'Ativo'
+                    END AS Status,
                     Aplicativo,
                     CampoExtra,
                     JanelaEvento,
