@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.81"
+APP_VERSION = "8.82"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -3294,17 +3294,15 @@ class MacroLockAnalyzerApp:
                     self._mk_log(f"  ⚠ Nenhum dado encontrado para {type_lbl}.", "warn")
                     continue
 
-                # Grava CSV combinado
+                # Grava CSV combinado na pasta indicadores\DD-MM-AA\ (persistente)
                 combined = CSV_HEADER + "\n" + "\n".join(all_data_lines) + "\n"
-                tmp = tempfile.NamedTemporaryFile(
-                    delete=False, suffix=".csv",
-                    prefix=f"mk_{type_key}_",
-                    mode="w", encoding="utf-8-sig",
-                )
-                tmp.write(combined)
-                tmp.close()
-                self._mk_log(f"  ✅ {len(all_data_lines)} linhas → {tmp.name}", "ok")
-                added_files.append(tmp.name)
+                out_dir = self._dated_output_dir()
+                stamp_dl = datetime.now().strftime("%Y%m%d_%H%M%S")
+                csv_name = f"relatorio_matriz_baixado_{type_key}_{stamp_dl}.csv"
+                csv_path = out_dir / csv_name
+                csv_path.write_text(combined, encoding="utf-8-sig")
+                self._mk_log(f"  ✅ {len(all_data_lines)} linhas → {csv_path}", "ok")
+                added_files.append(str(csv_path))
 
             # Adiciona todos à fila sem processar
             for f in added_files:
