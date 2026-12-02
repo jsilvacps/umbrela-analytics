@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.84"
+APP_VERSION = "8.85"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -5595,8 +5595,7 @@ class MacroLockAnalyzerApp:
 
             con.close()
             self.set_status(f"[Específicos] Relatório gerado: {out_path}", 100)
-            messagebox.showinfo("Relatório gerado",
-                                f"Relatório gerado com sucesso!\n\n{out_path}\n\n{total:,} registros.".replace(",", "."))
+            self._dialogo_relatorio_gerado(out_path, f"{total:,} registros.".replace(",", "."))
         except Exception as e:
             self.set_status("Erro ao gerar relatório Específicos.", 0)
             messagebox.showerror("Erro", str(e))
@@ -5666,6 +5665,30 @@ class MacroLockAnalyzerApp:
             subprocess.run(["open", str(path)])
         else:
             subprocess.run(["xdg-open", str(path)])
+
+    def _abrir_arquivo(self, path):
+        if sys.platform.startswith("win"):
+            os.startfile(path)
+        elif sys.platform == "darwin":
+            subprocess.run(["open", str(path)])
+        else:
+            subprocess.run(["xdg-open", str(path)])
+
+    def _dialogo_relatorio_gerado(self, out_path: Path, msg_extra: str = ""):
+        """Exibe diálogo após gerar relatório com opção de abrir arquivo ou pasta."""
+        from tkinter import simpledialog
+        resp = messagebox.askquestion(
+            "Relatório gerado",
+            f"Relatório gerado com sucesso!\n\n{out_path}"
+            + (f"\n{msg_extra}" if msg_extra else "")
+            + "\n\nDeseja abrir o arquivo ou a pasta?\n\n"
+            "  [Sim] = Abrir arquivo\n  [Não] = Abrir pasta",
+            icon="info",
+        )
+        if resp == "yes":
+            self._abrir_arquivo(out_path)
+        else:
+            self._open_folder(out_path.parent)
 
     def write_log(self, msg, level="info"):
         timestamp = datetime.now().strftime("%H:%M:%S")
@@ -6415,7 +6438,7 @@ class MacroLockAnalyzerApp:
                 out_path = reports_dir / f"{base_name}.{'csv' if _fmt == 'csv' else 'xlsx'}"
                 self._generate_ociosidade_report(con, report_type, where, params, out_path, report_name)
                 self.set_status(f"Relatório de ociosidade gerado: {out_path}", 100)
-                messagebox.showinfo("Relatório gerado", f"Relatório gerado com sucesso.\n\n{out_path}")
+                self._dialogo_relatorio_gerado(out_path)
                 return
 
             if report_type == "por_usuario_equipamento":
@@ -6449,7 +6472,7 @@ class MacroLockAnalyzerApp:
                 self._export_query_to_xlsx(con, query, params, columns, out_path, report_name, total, add_dashboard=_add_dash)
 
             self.set_status(f"Relatório gerado: {out_path}", 100)
-            messagebox.showinfo("Relatório gerado", f"Relatório gerado com sucesso.\n\n{out_path}")
+            self._dialogo_relatorio_gerado(out_path)
         except Exception as e:
             self.set_status("Erro ao gerar relatório.", 0)
             self.write_log(str(e))
