@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.79"
+APP_VERSION = "8.80"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -6484,7 +6484,9 @@ class MacroLockAnalyzerApp:
         else:
             interp = "Alta ociosidade"
 
-        return tuple(raw) + (interp, maior_gap_h)
+        # Tempo_HH_MM_SS: fração de dia (para formato [h]:mm:ss no Excel)
+        tempo_frac = maior_gap_h / 24.0
+        return tuple(raw) + (interp, maior_gap_h, tempo_frac)
 
     def _generate_ociosidade_report(self, con, report_type: str, where: str, params: list, out_path: Path, report_name: str):
         """Gera relatório de ociosidade simplificado (diário ou mensal) + aba de gráfico."""
@@ -6526,7 +6528,7 @@ class MacroLockAnalyzerApp:
             """
             columns = ["Data", "DiaSemana", "Usuario",
                        "Ocioso_Horas", "Perc_Ativo", "Perc_Ocioso",
-                       "Interpretacao", "Maior_Ocioso_Horas"]
+                       "Interpretacao", "Maior_Ocioso_Horas", "Tempo_HH_MM_SS"]
             grp_key = lambda r: (r[0], r[2])   # (Data, Usuario)
         else:
             q_main = f"""
@@ -6547,7 +6549,7 @@ class MacroLockAnalyzerApp:
             """
             columns = ["AnoMes", "Usuario", "Dias_Uteis",
                        "Ocioso_Horas", "Perc_Ativo", "Perc_Ocioso",
-                       "Interpretacao", "Maior_Ocioso_Horas"]
+                       "Interpretacao", "Maior_Ocioso_Horas", "Tempo_HH_MM_SS"]
             grp_key = lambda r: (r[0], r[1])   # (AnoMes, Usuario)
 
         # ── Query 2: maior gap entre eventos consecutivos em horas comerciais
@@ -6724,6 +6726,9 @@ class MacroLockAnalyzerApp:
         meta_fmt   = workbook.add_format({"bold": True, "bg_color": "#D6E4F7", "font_color": "#1F4E78",
                                           "border": 1})
         val_fmt    = workbook.add_format({"border": 1})
+        hms_fmt    = workbook.add_format({"border": 1, "num_format": "[h]:mm:ss", "valign": "vcenter"})
+        hms_hdr_fmt= workbook.add_format({"bold": True, "bg_color": "#1F4E78", "font_color": "white",
+                                          "border": 1, "align": "center", "valign": "vcenter"})
 
         # ── Aba: Ociosidade (dados brutos) ────────────────────────────────
         ws.freeze_panes(2, 0)
@@ -6737,13 +6742,15 @@ class MacroLockAnalyzerApp:
 
         col_widths = {"Data": 14, "DiaSemana": 16, "AnoMes": 12, "Usuario": 28,
                       "Dias_Uteis": 12, "Ocioso_Horas": 15, "Perc_Ativo": 13,
-                      "Perc_Ocioso": 15, "Interpretacao": 22, "Maior_Ocioso_Horas": 20}
+                      "Perc_Ocioso": 15, "Interpretacao": 22, "Maior_Ocioso_Horas": 20,
+                      "Tempo_HH_MM_SS": 16}
         col_labels = {"Data": "Data", "DiaSemana": "Dia da Semana", "AnoMes": "Mês",
                       "Usuario": "Usuário", "Dias_Uteis": "Dias Úteis",
                       "Ocioso_Horas": "Ocioso (h)", "Perc_Ativo": "% Ativo",
                       "Perc_Ocioso": "% Ocioso",
                       "Interpretacao": "Interpretação",
-                      "Maior_Ocioso_Horas": "Maior Tempo Ocioso (h)"}
+                      "Maior_Ocioso_Horas": "Maior Tempo Ocioso (h)",
+                      "Tempo_HH_MM_SS": "tempo em horas"}
 
         for ci, col_name in enumerate(columns):
             ws.set_column(ci, ci, col_widths.get(col_name, 14))
@@ -6754,6 +6761,7 @@ class MacroLockAnalyzerApp:
         perc_ativo_idx   = columns.index("Perc_Ativo")
         interp_idx       = columns.index("Interpretacao")
         maior_oc_idx     = columns.index("Maior_Ocioso_Horas")
+        tempo_hms_idx    = columns.index("Tempo_HH_MM_SS")
 
         # Formatos para a coluna Interpretação
         ok_interp     = workbook.add_format({"border": 1, "bg_color": "#C6EFCE",
@@ -6794,6 +6802,8 @@ class MacroLockAnalyzerApp:
                     else:
                         fmt = bad_interp
                     ws.write(ri, ci, v, fmt)
+                elif ci == tempo_hms_idx:
+                    ws.write(ri, ci, float(v) if v != "" else 0.0, hms_fmt)
                 elif ci in (ocioso_h_idx, maior_oc_idx):
                     ws.write(ri, ci, v, num2_fmt)
                 elif ci == perc_ativo_idx:
@@ -6840,7 +6850,9 @@ class MacroLockAnalyzerApp:
             wd.write(3, 3, "Mais ocioso",    _lbl_dark)
             wd.write_formula(3, 4, f'=IFERROR(INDEX({_p_range},MATCH(MAX({_q_range}),{_q_range},0)),"")', _val_hi)
             wd.write(3, 6, "Maior tempo",    _lbl_dark)
-            wd.write_formula(3, 7, f'=IFERROR(TEXT(MAX({_q_range})/24,"hh:mm:ss"),"")', _val_hi)
+            _val_hi_hms = workbook.add_format({"bold": True, "font_color": "#1F4E78", "border": 1,
+                                               "bg_color": "#EBF3FB", "num_format": "[h]:mm:ss"})
+            wd.write_formula(3, 7, f'=IFERROR(MAX({_q_range})/24,0)', _val_hi_hms)
             wd.write(3, 9, "Usuários no dia", _lbl_dark)
             wd.write_formula(3, 10, '=COUNTIF(Ociosidade!$A:$A,$B$4)', _val_hi)
 
@@ -6857,8 +6869,12 @@ class MacroLockAnalyzerApp:
                 _k = _ri + 1; _r = 6 + _ri
                 _sf = _stripe_e if _ri % 2 == 0 else _stripe_o
                 _nf = _stripe_ne if _ri % 2 == 0 else _stripe_no
+                _hms_e = workbook.add_format({"border": 1, "bg_color": "#F0F5FB",
+                                              "num_format": "[h]:mm:ss", "valign": "vcenter"})
+                _hms_o = workbook.add_format({"border": 1, "num_format": "[h]:mm:ss", "valign": "vcenter"})
+                _hms_sf = _hms_e if _ri % 2 == 0 else _hms_o
                 wd.write_formula(_r, 0, f'=IFERROR(INDEX({_p_range},MATCH(LARGE({_q_range},{_k}),{_q_range},0)),"")', _sf)
-                wd.write_formula(_r, 1, f'=IFERROR(TEXT(LARGE({_q_range},{_k})/24,"hh:mm:ss"),"")', _sf)
+                wd.write_formula(_r, 1, f'=IFERROR(LARGE({_q_range},{_k})/24,0)', _hms_sf)
                 wd.write_formula(_r, 2, f'=IFERROR(LARGE({_q_range},{_k}),"")', _nf)
 
             wd.write(0, _p_col, "Usuário",          _helper_h)
@@ -6899,17 +6915,20 @@ class MacroLockAnalyzerApp:
             wd.write(1, 5, "% Ocioso",    hdr_fmt)
             wd.freeze_panes(2, 0)
             wd.autofilter(1, 0, 1, 5)
-            time_fmt = workbook.add_format({"border": 1, "valign": "vcenter", "font_name": "Courier New"})
+            _hms_e2 = workbook.add_format({"border": 1, "bg_color": "#F0F5FB",
+                                           "num_format": "[h]:mm:ss", "valign": "vcenter"})
+            _hms_o2 = workbook.add_format({"border": 1, "num_format": "[h]:mm:ss", "valign": "vcenter"})
             for _ri, (_data, _dia, _usu, _oc_s, _pa, _po) in enumerate(diario_rows, start=2):
                 _s = int(_oc_s) if _oc_s else 0
-                _hms = f"{_s // 3600:02d}:{(_s % 3600) // 60:02d}:{_s % 60:02d}"
+                _frac = _s / 86400.0  # fração de dia para formato [h]:mm:ss
                 _pof = float(_po) if _po is not None else 0.0
                 _stripe = workbook.add_format({"border": 1, "bg_color": "#F0F5FB" if _ri % 2 == 0 else "#FFFFFF", "valign": "vcenter"})
+                _hf = _hms_e2 if _ri % 2 == 0 else _hms_o2
                 _pf = ok_fmt if _pof < 25 else (warn_fmt if _pof < 60 else bad_fmt)
                 wd.write(_ri, 0, str(_data or ""),  _stripe)
                 wd.write(_ri, 1, str(_dia or ""),   _stripe)
                 wd.write(_ri, 2, str(_usu or ""),   _stripe)
-                wd.write(_ri, 3, _hms,              time_fmt)
+                wd.write(_ri, 3, _frac,             _hf)
                 wd.write(_ri, 4, float(_pa) if _pa is not None else 0.0, pct_fmt)
                 wd.write(_ri, 5, _pof,              _pf)
 
@@ -6922,9 +6941,8 @@ class MacroLockAnalyzerApp:
         wm.write(1, 2, "Total (h)",   hdr_fmt)
         for _ri, (_uname, _horas) in enumerate(ranking_rows, start=2):
             _h = float(_horas) if _horas is not None else 0.0
-            _ts = int(_h * 3600)
             wm.write(_ri, 0, _uname or "", normal_fmt)
-            wm.write(_ri, 1, f"{_ts//3600}:{(_ts%3600)//60:02d}:{_ts%60:02d}", normal_fmt)
+            wm.write(_ri, 1, _h / 24.0, hms_fmt)
             wm.write(_ri, 2, _h, num2_fmt)
         _chart_m = workbook.add_chart({"type": "bar"})
         _chart_m.set_title({"name": "Funcionários com maior tempo de ociosidade"})
