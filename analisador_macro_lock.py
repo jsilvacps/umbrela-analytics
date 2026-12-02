@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.80"
+APP_VERSION = "8.81"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -6492,12 +6492,15 @@ class MacroLockAnalyzerApp:
         """Gera relatório de ociosidade simplificado (diário ou mensal) + aba de gráfico."""
         is_diario = report_type == "ociosidade_diario"
 
-        # Expressão CASE para somar apenas duração dentro das janelas comerciais
+        # Expressão CASE: soma apenas duração de eventos Status='Ativo' dentro das janelas comerciais.
+        # Eventos Status='Ocioso' NÃO devem ser contados como tempo ativo — se forem somados juntos,
+        # a ociosidade calculada (BUSINESS_SECONDS - ativo) fica zerada/errada para usuários com muitos
+        # períodos ociosos registrados pelo MakroLock.
         case_ativo = (
-            "SUM(CASE WHEN "
+            "SUM(CASE WHEN Status = 'Ativo' AND ("
             "(CAST(DataHoraTs AS TIME) >= TIME '08:00:00' AND CAST(DataHoraTs AS TIME) < TIME '12:00:00') "
-            "OR (CAST(DataHoraTs AS TIME) >= TIME '13:00:00' AND CAST(DataHoraTs AS TIME) < TIME '17:00:00') "
-            "THEN COALESCE(DuracaoSegundos, 0) ELSE 0 END)"
+            "OR (CAST(DataHoraTs AS TIME) >= TIME '13:00:00' AND CAST(DataHoraTs AS TIME) < TIME '17:00:00')"
+            ") THEN COALESCE(DuracaoSegundos, 0) ELSE 0 END)"
         )
 
         # ── Tabela temporária com eventos filtrados pelo WHERE do usuário ──
@@ -6506,6 +6509,7 @@ class MacroLockAnalyzerApp:
         con.execute(f"""
             CREATE TEMP TABLE oci_tmp AS
             SELECT Data, DiaSemana, Usuario, DataHoraTs, DuracaoSegundos,
+                   Status,
                    COALESCE(JanelaEvento, '') AS JanelaEvento,
                    COALESCE(Aplicativo,   '') AS Aplicativo
             FROM tratado
