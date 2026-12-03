@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.85"
+APP_VERSION = "8.86"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -6021,7 +6021,13 @@ class MacroLockAnalyzerApp:
             raise RuntimeError("Instale o openpyxl:\npython -m pip install openpyxl")
         self.write_log("Convertendo Excel para CSV temporário...")
         wb = openpyxl.load_workbook(str(xlsx_path), read_only=True, data_only=True)
+        # Se o xlsx foi exportado pelo Umbrela, a aba de dados se chama "Relatorio" (ou "Relatorio_1", etc.)
+        # A primeira aba é "Resumo" (metadados) — precisa pular ela
         ws = wb.active
+        for sn in wb.sheetnames:
+            if sn.lower().startswith("relatorio"):
+                ws = wb[sn]
+                break
         out = output_dir / "_entrada_macro_lock_utf8.csv"
         import csv as csv_mod
         with open(out, "w", encoding="utf-8", newline="") as f:
