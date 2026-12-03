@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.86"
+APP_VERSION = "8.87"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -5917,9 +5917,10 @@ class MacroLockAnalyzerApp:
                 "Importação concluída",
                 f"Base tratada importada com sucesso!\n\n"
                 f"Registros: {total:,}\n"
-                f"Agora vá para a aba Relatórios.\n\n"
+                f"Abrindo aba Relatórios...\n\n"
                 f"Base salva em:\n{db_path}".replace(",", ".")
             )
+            self.root.after(0, self._show_page, "relatorios")
         except Exception as e:
             self.set_status("Erro na importação.", 0)
             self.write_log(str(e))
@@ -6083,6 +6084,20 @@ class MacroLockAnalyzerApp:
         """)
         raw_cols = [row[0] for row in con.execute("DESCRIBE bruto_raw_tmp").fetchall()]
         self.write_log(f"[{idx+1}] Colunas detectadas: {raw_cols}")
+
+        # Detecta base já tratada pelo Umbrela Analytics (tem DuracaoSegundos + DiaSemana)
+        _cols_lower = [c.strip().lower() for c in raw_cols]
+        _has_duracao_seg = any("duracao" in cl and "segundo" in cl for cl in _cols_lower)
+        _has_diasemana   = any(cl == "diasemana" for cl in _cols_lower)
+        if _has_duracao_seg and _has_diasemana:
+            raise RuntimeError(
+                "Este arquivo parece ser uma base JÁ TRATADA pelo Umbrela Analytics.\n\n"
+                "Para subir uma base tratada sem reprocessar:\n"
+                "  1. Vá para a aba ⚙ Processar\n"
+                "  2. Role até a seção  IMPORTAR BASE JÁ TRATADA\n"
+                "  3. Selecione o arquivo e clique em '⬆ Importar Base Tratada'\n\n"
+                "Isso carrega a base direto para Relatórios sem reprocessar."
+            )
 
         # Mapeamento automático por nome de coluna (todos os tipos de relatório do Macro Lock)
         col_lower = {c.strip().lower(): f'"{c}"' for c in raw_cols}
