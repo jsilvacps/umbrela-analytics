@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.92"
+APP_VERSION = "8.93"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -1779,10 +1779,14 @@ class MacroLockAnalyzerApp:
                  font=("Segoe UI", 9)).pack(side="left", padx=(0, 8))
         self._mk_hor_inicio = tk.StringVar(value="08:00")
         self._mk_hor_fim    = tk.StringVar(value="18:00")
-        ttk.Entry(hora_row, textvariable=self._mk_hor_inicio, width=8).pack(side="left")
+        _e_h_ini = ttk.Entry(hora_row, textvariable=self._mk_hor_inicio, width=8)
+        _e_h_ini.pack(side="left")
         tk.Label(hora_row, text="até", bg=c["card"], fg=c["muted"],
                  font=("Segoe UI", 9)).pack(side="left", padx=6)
-        ttk.Entry(hora_row, textvariable=self._mk_hor_fim, width=8).pack(side="left")
+        _e_h_fim = ttk.Entry(hora_row, textvariable=self._mk_hor_fim, width=8)
+        _e_h_fim.pack(side="left")
+        self._bind_time_mask(_e_h_ini, self._mk_hor_inicio, next_widget=_e_h_fim)
+        self._bind_time_mask(_e_h_fim, self._mk_hor_fim)
 
         acao_row = tk.Frame(card_cfg, bg=c["card"])
         acao_row.pack(anchor="w", pady=(0, 8))
@@ -2497,12 +2501,16 @@ class MacroLockAnalyzerApp:
         tk.Label(flt, text="De:", bg=c["bg"], fg=c["fg"],
                  font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w", padx=(0, 4))
         v_de = tk.StringVar(value=(hoje - timedelta(days=7)).strftime("%d/%m/%Y"))
-        ttk.Entry(flt, textvariable=v_de, width=12).grid(row=0, column=3, padx=(0, 10))
+        _e_de = ttk.Entry(flt, textvariable=v_de, width=12)
+        _e_de.grid(row=0, column=3, padx=(0, 10))
 
         tk.Label(flt, text="Até:", bg=c["bg"], fg=c["fg"],
                  font=("Segoe UI", 9)).grid(row=0, column=4, sticky="w", padx=(0, 4))
         v_ate = tk.StringVar(value=hoje.strftime("%d/%m/%Y"))
-        ttk.Entry(flt, textvariable=v_ate, width=12).grid(row=0, column=5, padx=(0, 16))
+        _e_ate = ttk.Entry(flt, textvariable=v_ate, width=12)
+        _e_ate.grid(row=0, column=5, padx=(0, 16))
+        self._bind_date_mask(_e_de, v_de, next_widget=_e_ate)
+        self._bind_date_mask(_e_ate, v_ate)
 
         tk.Label(flt, text="Status:", bg=c["bg"], fg=c["fg"],
                  font=("Segoe UI", 9)).grid(row=0, column=6, sticky="w", padx=(0, 4))
@@ -2904,10 +2912,14 @@ class MacroLockAnalyzerApp:
                      font=("Segoe UI", 9), width=14, anchor="w").pack(side="left")
             v_ini_data = tk.StringVar(value=datetime.now().strftime("%d/%m/%Y"))
             v_ini_hora = tk.StringVar(value="08:00")
-            ttk.Entry(row_ini, textvariable=v_ini_data, width=12).pack(side="left", padx=(0, 4))
+            _e_ini_d = ttk.Entry(row_ini, textvariable=v_ini_data, width=12)
+            _e_ini_d.pack(side="left", padx=(0, 4))
             tk.Label(row_ini, text="às", bg=c["card"], fg=c["text"],
                      font=("Segoe UI", 9)).pack(side="left", padx=2)
-            ttk.Entry(row_ini, textvariable=v_ini_hora, width=7).pack(side="left")
+            _e_ini_h = ttk.Entry(row_ini, textvariable=v_ini_hora, width=7)
+            _e_ini_h.pack(side="left")
+            self._bind_date_mask(_e_ini_d, v_ini_data, next_widget=_e_ini_h)
+            self._bind_time_mask(_e_ini_h, v_ini_hora)
 
             # Fim do bloqueio (desbloquear)
             row_fim = tk.Frame(campos_fer, bg=c["card"])
@@ -2916,13 +2928,14 @@ class MacroLockAnalyzerApp:
                      font=("Segoe UI", 9), width=14, anchor="w").pack(side="left")
             v_fim_data = tk.StringVar(value="")
             v_fim_hora = tk.StringVar(value="08:00")
-            ttk.Entry(row_fim, textvariable=v_fim_data, width=12).pack(side="left", padx=(0, 4))
+            _e_fim_d = ttk.Entry(row_fim, textvariable=v_fim_data, width=12)
+            _e_fim_d.pack(side="left", padx=(0, 4))
             tk.Label(row_fim, text="às", bg=c["card"], fg=c["text"],
                      font=("Segoe UI", 9)).pack(side="left", padx=2)
-            ttk.Entry(row_fim, textvariable=v_fim_hora, width=7).pack(side="left")
-
-            tk.Label(campos_fer, text="Formato: DD/MM/AAAA  •  HH:MM",
-                     bg=c["card"], fg="#888888", font=("Segoe UI", 8)).pack(anchor="w", pady=(4, 0))
+            _e_fim_h = ttk.Entry(row_fim, textvariable=v_fim_hora, width=7)
+            _e_fim_h.pack(side="left")
+            self._bind_date_mask(_e_fim_d, v_fim_data, next_widget=_e_fim_h)
+            self._bind_time_mask(_e_fim_h, v_fim_hora)
 
             # ── Botões ──────────────────────────────────────────────────
             btn_row = tk.Frame(dlg, bg=c["card"])
