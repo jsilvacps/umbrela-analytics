@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.90"
+APP_VERSION = "8.91"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -2314,55 +2314,149 @@ class MacroLockAnalyzerApp:
     def _ms_show_presence_report(self):
         import duckdb as _ddb
         from datetime import timedelta
+        from collections import defaultdict
         c = self.COLORS
 
         if not self._ms_users:
             messagebox.showwarning("Microsoft", "Conecte-se primeiro.")
             return
 
-        # Verifica se há dados
-        try:
-            con = _ddb.connect(str(self._ms_presence_db), read_only=True)
-            total = con.execute("SELECT COUNT(*) FROM presence_log").fetchone()[0]
-            con.close()
-        except Exception:
-            total = 0
+        # Mapeamento de status para label PT e cor
+        STATUS_LABEL = {
+            "Available":    ("Disponível",   "#4ADE80"),
+            "Busy":         ("Ocupado",      "#F87171"),
+            "DoNotDisturb": ("Não perturbe", "#F87171"),
+            "Away":         ("Ausente",      "#FDE68A"),
+            "BeRightBack":  ("Já volto",     "#FDE68A"),
+            "Offline":      ("Offline",      "#9CA3AF"),
+            "PresenceUnknown": ("Desconhecido", "#6B7280"),
+        }
 
         dlg = tk.Toplevel(self.root)
-        dlg.title("Relatório de Presença Teams")
+        dlg.title("Presença Teams")
         dlg.configure(bg=c["bg"])
-        dlg.geometry("900x620")
+        dlg.geometry("980x660")
         dlg.grab_set()
 
         # Cabeçalho
-        tk.Label(dlg, text="Relatório de Presença / Ausência — Teams",
-                 bg=c["bg"], fg=c["fg"], font=("Segoe UI", 13, "bold")).pack(pady=(16, 4))
+        tk.Label(dlg, text="Presença Teams",
+                 bg=c["bg"], fg=c["fg"], font=("Segoe UI", 13, "bold")).pack(pady=(14, 2))
+        tk.Label(dlg, text="Monitor em tempo real e relatório histórico de presença",
+                 bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9)).pack(pady=(0, 8))
 
-        if total == 0:
-            tk.Label(dlg,
-                     text="Ainda não há dados. O monitor coleta presença a cada 4 min enquanto conectado.\n"
-                          "Aguarde alguns minutos e tente novamente.",
-                     bg=c["bg"], fg=c["muted"], font=("Segoe UI", 10), justify="center").pack(pady=40)
-            ttk.Button(dlg, text="Fechar", command=dlg.destroy).pack()
-            return
+        # Notebook (abas)
+        nb = ttk.Notebook(dlg)
+        nb.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+
+        # ── ABA 1: Presença Atual ────────────────────────────────────────────
+        tab_atual = tk.Frame(nb, bg=c["bg"])
+        nb.add(tab_atual, text="  Presença Atual  ")
+
+        info_lbl = tk.Label(tab_atual, text="Carregando...",
+                            bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9))
+        info_lbl.pack(anchor="w", padx=12, pady=(8, 4))
+
+        cols_at = ("Usuário", "Status", "Desde", "E-mail")
+        frm_at = tk.Frame(tab_atual, bg=c["bg"])
+        frm_at.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        tree_at = ttk.Treeview(frm_at, columns=cols_at, show="headings", height=18)
+        vsb_at  = ttk.Scrollbar(frm_at, orient="vertical", command=tree_at.yview)
+        tree_at.configure(yscrollcommand=vsb_at.set)
+        vsb_at.pack(side="right", fill="y")
+        tree_at.pack(fill="both", expand=True)
+        for col, w in zip(cols_at, [220, 130, 130, 260]):
+            tree_at.heading(col, text=col)
+            tree_at.column(col, width=w, minwidth=60)
+        tree_at.tag_configure("available",  foreground="#4ADE80")
+        tree_at.tag_configure("busy",       foreground="#F87171")
+        tree_at.tag_configure("away",       foreground="#FDE68A")
+        tree_at.tag_configure("offline",    foreground="#9CA3AF")
+        tree_at.tag_configure("unknown",    foreground="#6B7280")
+
+        btn_row_at = tk.Frame(tab_atual, bg=c["bg"])
+        btn_row_at.pack(pady=(0, 8))
+        btn_cfg2 = {"bg": "#1E3A5F", "fg": "white", "activebackground": "#2E5A8F",
+                    "activeforeground": "white", "relief": "flat", "cursor": "hand2",
+                    "font": ("Segoe UI", 9), "padx": 12, "pady": 5}
+
+        def _carregar_atual():
+            info_lbl.configure(text="Atualizando...")
+            tree_at.delete(*tree_at.get_children())
+            def _fetch():
+                try:
+                    con = _ddb.connect(str(self._ms_presence_db), read_only=True)
+                    # Pega o último status registrado por usuário
+                    rows = con.execute(
+                        "SELECT display_name, status, MAX(ts) as ts "
+                        "FROM presence_log GROUP BY display_name, status "
+                        "QUALIFY ROW_NUMBER() OVER (PARTITION BY display_name ORDER BY MAX(ts) DESC) = 1 "
+                        "ORDER BY display_name"
+                    ).fetchall()
+                    con.close()
+
+                    # Monta dict user_id → email
+                    email_map = {u.get("displayName", ""): u.get("mail", u.get("userPrincipalName", ""))
+                                 for u in self._ms_users}
+
+                    rows_ui = []
+                    for nome2, st, ts in rows:
+                        lbl, _ = STATUS_LABEL.get(st, (st, "#6B7280"))
+                        desde  = ts.strftime("%d/%m %H:%M") if ts else "-"
+                        email2 = email_map.get(nome2, "")
+                        # tag de cor
+                        if st == "Available":
+                            tag = "available"
+                        elif st in ("Busy", "DoNotDisturb"):
+                            tag = "busy"
+                        elif st in ("Away", "BeRightBack"):
+                            tag = "away"
+                        elif st == "Offline":
+                            tag = "offline"
+                        else:
+                            tag = "unknown"
+                        rows_ui.append((nome2, lbl, desde, email2, tag))
+
+                    n_total   = len(rows_ui)
+                    n_online  = sum(1 for r in rows_ui if r[4] == "available")
+                    n_ausente = sum(1 for r in rows_ui if r[4] == "away")
+                    n_ocup    = sum(1 for r in rows_ui if r[4] == "busy")
+                    n_off     = sum(1 for r in rows_ui if r[4] == "offline")
+                    resumo = (f"{n_total} usuários  |  Disponível: {n_online}  "
+                              f"Ausente: {n_ausente}  Ocupado: {n_ocup}  Offline: {n_off}")
+
+                    def _upd():
+                        tree_at.delete(*tree_at.get_children())
+                        for nome2, lbl, desde, email2, tag in rows_ui:
+                            tree_at.insert("", "end", values=(nome2, lbl, desde, email2), tags=(tag,))
+                        info_lbl.configure(text=resumo)
+                    self.root.after(0, _upd)
+                except Exception as ex:
+                    self.root.after(0, lambda e=str(ex): info_lbl.configure(
+                        text=f"Sem dados ainda. Aguarde o monitor coletar (a cada 4 min). [{e}]"))
+            threading.Thread(target=_fetch, daemon=True).start()
+
+        tk.Button(btn_row_at, text="Atualizar", command=_carregar_atual, **btn_cfg2).pack(side="left", padx=4)
+
+        # ── ABA 2: Relatório ────────────────────────────────────────────────
+        tab_rel = tk.Frame(nb, bg=c["bg"])
+        nb.add(tab_rel, text="  Relatório  ")
 
         # Filtros
-        flt = tk.Frame(dlg, bg=c["bg"])
-        flt.pack(fill="x", padx=20, pady=(0, 10))
+        flt = tk.Frame(tab_rel, bg=c["bg"])
+        flt.pack(fill="x", padx=16, pady=(10, 6))
 
         tk.Label(flt, text="Usuário:", bg=c["bg"], fg=c["muted"],
-                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w", padx=(0, 6))
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w", padx=(0, 4))
         nomes = sorted({u.get("displayName", "") for u in self._ms_users if u.get("displayName")})
         v_user = tk.StringVar(value="(Todos)")
-        cb_user = ttk.Combobox(flt, textvariable=v_user, values=["(Todos)"] + nomes,
-                                state="readonly", width=36)
-        cb_user.grid(row=0, column=1, sticky="w", padx=(0, 20))
+        ttk.Combobox(flt, textvariable=v_user, values=["(Todos)"] + nomes,
+                     state="readonly", width=30).grid(row=0, column=1, padx=(0, 16))
 
         hoje = datetime.now()
         tk.Label(flt, text="De:", bg=c["bg"], fg=c["muted"],
                  font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w", padx=(0, 4))
         v_de = tk.StringVar(value=(hoje - timedelta(days=7)).strftime("%d/%m/%Y"))
-        ttk.Entry(flt, textvariable=v_de, width=12).grid(row=0, column=3, padx=(0, 12))
+        ttk.Entry(flt, textvariable=v_de, width=12).grid(row=0, column=3, padx=(0, 10))
 
         tk.Label(flt, text="Até:", bg=c["bg"], fg=c["muted"],
                  font=("Segoe UI", 9)).grid(row=0, column=4, sticky="w", padx=(0, 4))
@@ -2375,25 +2469,26 @@ class MacroLockAnalyzerApp:
                        "DoNotDisturb", "(Todos)"]
         v_status = tk.StringVar(value="Away")
         ttk.Combobox(flt, textvariable=v_status, values=STATUS_OPTS,
-                     state="readonly", width=14).grid(row=0, column=7, padx=(0, 12))
+                     state="readonly", width=14).grid(row=0, column=7, padx=(0, 8))
 
-        # Resultado
-        res_frame = tk.Frame(dlg, bg=c["bg"])
-        res_frame.pack(fill="both", expand=True, padx=20, pady=(0, 4))
-
-        cols = ("Usuário", "Data", "Hora Início", "Hora Fim", "Duração")
-        tree = ttk.Treeview(res_frame, columns=cols, show="headings", height=16)
+        # Tabela relatório
+        res_frame = tk.Frame(tab_rel, bg=c["bg"])
+        res_frame.pack(fill="both", expand=True, padx=16, pady=(0, 4))
+        cols = ("Usuário", "Status", "Data", "Hora Início", "Hora Fim", "Duração")
+        tree = ttk.Treeview(res_frame, columns=cols, show="headings", height=14)
         vsb  = ttk.Scrollbar(res_frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         tree.pack(fill="both", expand=True)
-        for col, w in zip(cols, [220, 100, 90, 90, 90]):
+        for col, w in zip(cols, [200, 110, 90, 85, 85, 80]):
             tree.heading(col, text=col)
-            tree.column(col, width=w, minwidth=60)
-        tree.tag_configure("away",  foreground="#FDE68A")
-        tree.tag_configure("total", foreground="#6EE7B7", font=("Segoe UI", 9, "bold"))
+            tree.column(col, width=w, minwidth=50)
+        tree.tag_configure("away",      foreground="#FDE68A")
+        tree.tag_configure("busy",      foreground="#F87171")
+        tree.tag_configure("available", foreground="#4ADE80")
+        tree.tag_configure("offline",   foreground="#9CA3AF")
 
-        summary_lbl = tk.Label(dlg, text="", bg=c["bg"], fg=c["muted"],
+        summary_lbl = tk.Label(tab_rel, text="", bg=c["bg"], fg=c["muted"],
                                 font=("Segoe UI", 9))
         summary_lbl.pack(pady=(0, 4))
 
@@ -2404,74 +2499,45 @@ class MacroLockAnalyzerApp:
             except ValueError:
                 messagebox.showerror("Erro", "Datas inválidas. Use DD/MM/AAAA.", parent=dlg)
                 return
-
             tree.delete(*tree.get_children())
             summary_lbl.configure(text="Carregando...")
 
             def _query():
                 try:
                     con = _ddb.connect(str(self._ms_presence_db), read_only=True)
-                    sql_user = "" if v_user.get() == "(Todos)" else "AND display_name = ?"
-                    sql_stat = "" if v_status.get() == "(Todos)" else "AND status = ?"
-                    params: list = [dt_de, dt_ate]
+                    p2: list = [dt_de, dt_ate]
+                    sql_u = ""
                     if v_user.get() != "(Todos)":
-                        params.append(v_user.get())
-                    if v_status.get() != "(Todos)":
-                        params.append(v_status.get())
-                    rows = con.execute(
+                        sql_u = "AND display_name = ?"
+                        p2.append(v_user.get())
+                    all_rows = con.execute(
                         f"SELECT user_id, display_name, ts, status "
-                        f"FROM presence_log "
-                        f"WHERE ts >= ? AND ts < ? {sql_user} {sql_stat} "
-                        f"ORDER BY display_name, ts",
-                        params
+                        f"FROM presence_log WHERE ts >= ? AND ts < ? {sql_u} "
+                        f"ORDER BY display_name, ts", p2
                     ).fetchall()
                     con.close()
 
-                    # Monta intervalos: cada linha é um evento de mudança de status.
-                    # Intervalo = de ts[i] até ts[i+1] (mesmo usuário).
-                    intervals = []
-                    # Agrupa por user_id sem filtro de status para calcular fim do intervalo
-                    con2 = _ddb.connect(str(self._ms_presence_db), read_only=True)
-                    p2: list = [dt_de, dt_ate]
-                    if v_user.get() != "(Todos)":
-                        p2.append(v_user.get())
-                    all_rows = con2.execute(
-                        f"SELECT user_id, display_name, ts, status "
-                        f"FROM presence_log "
-                        f"WHERE ts >= ? AND ts < ? "
-                        f"{'AND display_name = ?' if v_user.get() != '(Todos)' else ''} "
-                        f"ORDER BY display_name, ts",
-                        p2
-                    ).fetchall()
-                    con2.close()
-
-                    # Indexa all_rows por user_id para busca rápida de próximo evento
-                    from collections import defaultdict
                     by_user: dict = defaultdict(list)
                     for r in all_rows:
                         by_user[r[0]].append(r)
 
                     target_status = v_status.get()
+                    intervals = []
                     for uid, evts in by_user.items():
                         for idx, evt in enumerate(evts):
                             uid2, nome2, ts_ini, st = evt
                             if target_status != "(Todos)" and st != target_status:
                                 continue
-                            # Fim = próximo evento desse usuário ou "em andamento"
-                            if idx + 1 < len(evts):
-                                ts_fim = evts[idx + 1][2]
-                            else:
-                                ts_fim = None
+                            ts_fim = evts[idx + 1][2] if idx + 1 < len(evts) else None
                             intervals.append((nome2, ts_ini, ts_fim, st))
-
-                    # Ordena por nome, ts_ini
                     intervals.sort(key=lambda x: (x[0], x[1]))
 
                     total_seg = 0
                     rows_ui = []
                     for nome2, ts_ini, ts_fim, st in intervals:
-                        data_str  = ts_ini.strftime("%d/%m/%Y")
-                        ini_str   = ts_ini.strftime("%H:%M")
+                        lbl, _ = STATUS_LABEL.get(st, (st, "#6B7280"))
+                        data_str = ts_ini.strftime("%d/%m/%Y")
+                        ini_str  = ts_ini.strftime("%H:%M")
                         if ts_fim:
                             fim_str = ts_fim.strftime("%H:%M")
                             dur_sec = int((ts_fim - ts_ini).total_seconds())
@@ -2482,24 +2548,29 @@ class MacroLockAnalyzerApp:
                         h, rem = divmod(dur_sec, 3600)
                         m2, _  = divmod(rem, 60)
                         dur_str = f"{h:02d}h{m2:02d}m"
-                        rows_ui.append((nome2, data_str, ini_str, fim_str, dur_str))
+                        if st == "Available":
+                            tag = "available"
+                        elif st in ("Busy", "DoNotDisturb"):
+                            tag = "busy"
+                        elif st in ("Away", "BeRightBack"):
+                            tag = "away"
+                        else:
+                            tag = "offline"
+                        rows_ui.append((nome2, lbl, data_str, ini_str, fim_str, dur_str, tag))
 
                     h_tot, rem = divmod(total_seg, 3600)
                     m_tot, _   = divmod(rem, 60)
-                    resumo = (f"{len(rows_ui)} intervalo(s) encontrado(s) — "
-                              f"Total: {h_tot:02d}h{m_tot:02d}m")
+                    resumo = (f"{len(rows_ui)} intervalo(s) — Total: {h_tot:02d}h{m_tot:02d}m")
 
-                    def _update():
+                    def _upd():
                         tree.delete(*tree.get_children())
                         for r in rows_ui:
-                            tree.insert("", "end", values=r, tags=("away",))
+                            tree.insert("", "end", values=r[:6], tags=(r[6],))
                         summary_lbl.configure(text=resumo)
-
-                    self.root.after(0, _update)
+                    self.root.after(0, _upd)
                 except Exception as ex:
                     self.root.after(0, lambda e=str(ex): summary_lbl.configure(
                         text=f"Erro: {e}", fg="#FCA5A5"))
-
             threading.Thread(target=_query, daemon=True).start()
 
         def _exportar():
@@ -2517,29 +2588,32 @@ class MacroLockAnalyzerApp:
                 return
             wb = _xl.Workbook(path)
             ws = wb.add_worksheet("Presenca")
-            hdr_fmt = wb.add_format({"bold": True, "bg_color": "#1E3A5F",
-                                     "font_color": "white", "border": 1})
+            hdr_fmt  = wb.add_format({"bold": True, "bg_color": "#1E3A5F",
+                                      "font_color": "white", "border": 1})
             cell_fmt = wb.add_format({"border": 1})
-            headers = ["Usuário", "Data", "Hora Início", "Hora Fim", "Duração"]
+            headers  = ["Usuário", "Status", "Data", "Hora Início", "Hora Fim", "Duração"]
             for ci, h in enumerate(headers):
                 ws.write(0, ci, h, hdr_fmt)
             for ri, iid in enumerate(tree.get_children(), 1):
                 for ci, v in enumerate(tree.item(iid)["values"]):
                     ws.write(ri, ci, v, cell_fmt)
-            ws.set_column(0, 0, 32)
-            ws.set_column(1, 4, 14)
+            ws.set_column(0, 0, 30)
+            ws.set_column(1, 5, 14)
             wb.close()
-            messagebox.showinfo("Exportado", f"Arquivo salvo em:\n{path}", parent=dlg)
+            messagebox.showinfo("Exportado", f"Arquivo salvo:\n{path}", parent=dlg)
 
-        # Botões
-        btn_row = tk.Frame(dlg, bg=c["bg"])
-        btn_row.pack(pady=(0, 14))
-        btn_cfg2 = {"bg": "#1E3A5F", "fg": "white", "activebackground": "#2E5A8F",
-                    "activeforeground": "white", "relief": "flat", "cursor": "hand2",
-                    "font": ("Segoe UI", 9), "padx": 12, "pady": 5}
-        tk.Button(btn_row, text="Gerar Relatório", command=_gerar, **btn_cfg2).pack(side="left", padx=4)
-        tk.Button(btn_row, text="Exportar Excel",  command=_exportar, **btn_cfg2).pack(side="left", padx=4)
-        ttk.Button(btn_row, text="Fechar", command=dlg.destroy).pack(side="left", padx=4)
+        btn_row_rel = tk.Frame(tab_rel, bg=c["bg"])
+        btn_row_rel.pack(pady=(0, 10))
+        tk.Button(btn_row_rel, text="Gerar Relatório", command=_gerar,     **btn_cfg2).pack(side="left", padx=4)
+        tk.Button(btn_row_rel, text="Exportar Excel",  command=_exportar,  **btn_cfg2).pack(side="left", padx=4)
+
+        # Botão fechar
+        btn_close = tk.Frame(dlg, bg=c["bg"])
+        btn_close.pack(pady=(0, 10))
+        ttk.Button(btn_close, text="Fechar", command=dlg.destroy).pack()
+
+        # Carrega aba atual automaticamente
+        _carregar_atual()
 
         _gerar()  # já gera ao abrir
 
