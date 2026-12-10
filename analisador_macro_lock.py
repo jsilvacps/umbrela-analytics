@@ -2347,7 +2347,7 @@ class MacroLockAnalyzerApp:
         # ── Abas manuais (evita fundo preto do ttk.Notebook no Windows) ────
         TAB_BG      = "#0D1830"
         TAB_ACT_BG  = "#1E3A5F"
-        TAB_FG      = "#9CA3AF"
+        TAB_FG      = "#FFFFFF"
         TAB_ACT_FG  = "#FFFFFF"
 
         tab_bar = tk.Frame(dlg, bg=c["bg"])
@@ -2486,7 +2486,7 @@ class MacroLockAnalyzerApp:
         flt = tk.Frame(tab_rel, bg=c["bg"])
         flt.pack(fill="x", padx=16, pady=(10, 6))
 
-        tk.Label(flt, text="Usuário:", bg=c["bg"], fg=c["muted"],
+        tk.Label(flt, text="Usuário:", bg=c["bg"], fg=c["fg"],
                  font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w", padx=(0, 4))
         nomes = sorted({u.get("displayName", "") for u in self._ms_users if u.get("displayName")})
         v_user = tk.StringVar(value="(Todos)")
@@ -2494,17 +2494,17 @@ class MacroLockAnalyzerApp:
                      state="readonly", width=30).grid(row=0, column=1, padx=(0, 16))
 
         hoje = datetime.now()
-        tk.Label(flt, text="De:", bg=c["bg"], fg=c["muted"],
+        tk.Label(flt, text="De:", bg=c["bg"], fg=c["fg"],
                  font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w", padx=(0, 4))
         v_de = tk.StringVar(value=(hoje - timedelta(days=7)).strftime("%d/%m/%Y"))
         ttk.Entry(flt, textvariable=v_de, width=12).grid(row=0, column=3, padx=(0, 10))
 
-        tk.Label(flt, text="Até:", bg=c["bg"], fg=c["muted"],
+        tk.Label(flt, text="Até:", bg=c["bg"], fg=c["fg"],
                  font=("Segoe UI", 9)).grid(row=0, column=4, sticky="w", padx=(0, 4))
         v_ate = tk.StringVar(value=hoje.strftime("%d/%m/%Y"))
         ttk.Entry(flt, textvariable=v_ate, width=12).grid(row=0, column=5, padx=(0, 16))
 
-        tk.Label(flt, text="Status:", bg=c["bg"], fg=c["muted"],
+        tk.Label(flt, text="Status:", bg=c["bg"], fg=c["fg"],
                  font=("Segoe UI", 9)).grid(row=0, column=6, sticky="w", padx=(0, 4))
         STATUS_OPTS = ["Away", "BeRightBack", "Offline", "Available", "Busy",
                        "DoNotDisturb", "(Todos)"]
