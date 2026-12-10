@@ -95,7 +95,8 @@ $GhExists = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $GhExists) {
     Write-Host "AVISO: gh nao encontrado. Instale o GitHub CLI para publicar releases automaticamente." -ForegroundColor Yellow
 } else {
-    gh release delete "v$AppVersion" --yes 2>&1 | Out-Null
+    $null = & gh release delete "v$AppVersion" --yes 2>&1
+    $LASTEXITCODE = 0
     $Notes = "Release v$AppVersion gerada automaticamente pelo build_setup.ps1"
     gh release create "v$AppVersion" "$SetupFile" --title "v$AppVersion" --notes "$Notes"
     if ($LASTEXITCODE -eq 0) {
