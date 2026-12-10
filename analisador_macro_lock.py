@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.87"
+APP_VERSION = "8.88"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -220,6 +220,10 @@ class MacroLockAnalyzerApp:
         self._ms_token: str = ""
         self._ms_token_exp: float = 0.0
         self._ms_users: list = []
+        self._ms_bloqueios_file = app_dir() / "ms_bloqueios.json"
+        self._ms_bloqueios: list = []
+        self._ms_bloqueios_after_id = None
+        self._ms_load_bloqueios()
         self.output_path = tk.StringVar(value=r"C:\Users\TI\Desktop\indicadores")
         self.output_filename = tk.StringVar(value="")
         # Controle de Horário
@@ -2158,6 +2162,68 @@ class MacroLockAnalyzerApp:
     def _ms_set_account_enabled(self, user_id: str, enabled: bool):
         self._ms_graph("PATCH", f"/users/{user_id}", json={"accountEnabled": enabled})
 
+    # ── Bloqueios agendados (férias/ausência) ─────────────────────────────
+    def _ms_load_bloqueios(self):
+        import json as _json
+        try:
+            if self._ms_bloqueios_file.exists():
+                self._ms_bloqueios = _json.loads(self._ms_bloqueios_file.read_text(encoding="utf-8"))
+        except Exception:
+            self._ms_bloqueios = []
+
+    def _ms_save_bloqueios(self):
+        import json as _json
+        try:
+            self._ms_bloqueios_file.write_text(
+                _json.dumps(self._ms_bloqueios, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _ms_start_bloqueios_monitor(self):
+        """Inicia loop de verificação de bloqueios agendados (roda no Tkinter after)."""
+        if self._ms_bloqueios_after_id:
+            return
+        self._ms_check_bloqueios_tick()
+
+    def _ms_check_bloqueios_tick(self):
+        agora = datetime.now()
+        pendentes = []
+        for b in list(self._ms_bloqueios):
+            user_id = b.get("user_id", "")
+            nome    = b.get("nome", user_id)
+            acao    = b.get("acao")          # "bloquear" ou "desbloquear"
+            dt_str  = b.get("dt")
+            try:
+                dt = datetime.fromisoformat(dt_str)
+            except Exception:
+                continue
+            if agora >= dt:
+                def _exec(uid=user_id, nm=nome, ac=acao, item=b):
+                    try:
+                        self._ms_set_account_enabled(uid, ac == "desbloquear")
+                        for u in self._ms_users:
+                            if u["id"] == uid:
+                                u["accountEnabled"] = (ac == "desbloquear")
+                        msg = (f"Bloqueio agendado executado!\n\n"
+                               f"Usuário: {nm}\n"
+                               f"Ação: {ac.capitalize()}")
+                        self.root.after(0, lambda m=msg: messagebox.showinfo("Microsoft", m))
+                    except Exception as ex:
+                        self.root.after(0, lambda e=str(ex): messagebox.showerror(
+                            "Erro (bloqueio agendado)", e))
+                    finally:
+                        if item in self._ms_bloqueios:
+                            self._ms_bloqueios.remove(item)
+                        self._ms_save_bloqueios()
+                threading.Thread(target=_exec, daemon=True).start()
+            else:
+                pendentes.append(b)
+        # reagendar próxima verificação a cada 30 segundos enquanto houver itens
+        if pendentes or self._ms_bloqueios:
+            self._ms_bloqueios_after_id = self.root.after(30_000, self._ms_check_bloqueios_tick)
+        else:
+            self._ms_bloqueios_after_id = None
+
     def _ms_reset_password(self, user_id: str, new_password: str, force_change: bool = True):
         self._ms_graph("PATCH", f"/users/{user_id}", json={
             "passwordProfile": {"password": new_password, "forceChangePasswordNextSignIn": force_change}
@@ -2274,6 +2340,7 @@ class MacroLockAnalyzerApp:
                     self.root.after(0, lambda: self._ms_status_lbl.configure(
                         text=f"● Conectado — {len(users)} usuário(s)", fg="#6EE7B7"))
                     self.root.after(0, _refresh_tree)
+                    self.root.after(0, self._ms_start_bloqueios_monitor)
                 except Exception as ex:
                     _msg = str(ex) or repr(ex)
                     self.root.after(0, lambda m=_msg: (
@@ -2344,20 +2411,198 @@ class MacroLockAnalyzerApp:
             u = _get_sel()
             if not u: return
             nm = u.get("displayName", u.get("userPrincipalName", ""))
-            acao = "desbloquear" if not u.get("accountEnabled") else "bloquear"
-            if not messagebox.askyesno("Confirmar", f"Deseja {acao} o usuário {nm}?"):
+            # Usuário já bloqueado → oferecer apenas desbloquear
+            if not u.get("accountEnabled"):
+                if not messagebox.askyesno("Confirmar", f"Deseja desbloquear o usuário {nm}?"):
+                    return
+                def _do_desbloquear():
+                    try:
+                        self._ms_set_account_enabled(u["id"], True)
+                        u["accountEnabled"] = True
+                        self.root.after(0, _refresh_tree)
+                        self.root.after(0, lambda: messagebox.showinfo(
+                            "Microsoft", f"Usuário {nm} desbloqueado com sucesso."))
+                    except Exception as ex:
+                        self.root.after(0, lambda: messagebox.showerror("Erro", str(ex)))
+                _thr.Thread(target=_do_desbloquear, daemon=True).start()
                 return
-            novo = not u.get("accountEnabled")
-            def _do():
-                try:
-                    self._ms_set_account_enabled(u["id"], novo)
-                    u["accountEnabled"] = novo
-                    self.root.after(0, _refresh_tree)
-                    self.root.after(0, lambda: messagebox.showinfo("Microsoft",
-                        f"Usuário {nm} {'desbloqueado' if novo else 'bloqueado'} com sucesso."))
-                except Exception as ex:
-                    self.root.after(0, lambda: messagebox.showerror("Erro", str(ex)))
-            _thr.Thread(target=_do, daemon=True).start()
+
+            # Usuário ativo → diálogo para escolher tipo de bloqueio
+            dlg = tk.Toplevel(self.root)
+            dlg.title("Tipo de Bloqueio")
+            dlg.resizable(False, False)
+            dlg.grab_set()
+            dlg.configure(bg=c["card"])
+            dlg.geometry("420x380")
+            dlg.transient(self.root)
+
+            tk.Label(dlg, text=f"Bloquear: {nm}", bg=c["card"], fg=c["text"],
+                     font=("Segoe UI", 11, "bold")).pack(padx=20, pady=(16, 12))
+
+            tipo_var = tk.StringVar(value="demissao")
+
+            # ── Opção Demissão ──────────────────────────────────────────
+            frm_dem = tk.Frame(dlg, bg=c["card"], bd=1, relief="solid",
+                               highlightbackground=c.get("border", "#cccccc"))
+            frm_dem.pack(fill="x", padx=20, pady=(0, 8))
+            ttk.Radiobutton(frm_dem, text="Demissão  —  bloquear agora (permanente)",
+                            variable=tipo_var, value="demissao").pack(anchor="w", padx=10, pady=8)
+
+            # ── Opção Férias/Ausência ───────────────────────────────────
+            frm_fer = tk.Frame(dlg, bg=c["card"], bd=1, relief="solid",
+                               highlightbackground=c.get("border", "#cccccc"))
+            frm_fer.pack(fill="x", padx=20, pady=(0, 8))
+            ttk.Radiobutton(frm_fer, text="Férias / Ausência  —  bloqueio com período",
+                            variable=tipo_var, value="ferias").pack(anchor="w", padx=10, pady=(8, 4))
+
+            campos_fer = tk.Frame(frm_fer, bg=c["card"])
+            campos_fer.pack(fill="x", padx=20, pady=(0, 10))
+
+            def _lbl(parent, txt):
+                tk.Label(parent, text=txt, bg=c["card"], fg=c["text"],
+                         font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+
+            # Início do bloqueio
+            row_ini = tk.Frame(campos_fer, bg=c["card"])
+            row_ini.pack(fill="x", pady=2)
+            tk.Label(row_ini, text="Bloquear em:", bg=c["card"], fg=c["text"],
+                     font=("Segoe UI", 9), width=14, anchor="w").pack(side="left")
+            v_ini_data = tk.StringVar(value=datetime.now().strftime("%d/%m/%Y"))
+            v_ini_hora = tk.StringVar(value="08:00")
+            ttk.Entry(row_ini, textvariable=v_ini_data, width=12).pack(side="left", padx=(0, 4))
+            tk.Label(row_ini, text="às", bg=c["card"], fg=c["text"],
+                     font=("Segoe UI", 9)).pack(side="left", padx=2)
+            ttk.Entry(row_ini, textvariable=v_ini_hora, width=7).pack(side="left")
+
+            # Fim do bloqueio (desbloquear)
+            row_fim = tk.Frame(campos_fer, bg=c["card"])
+            row_fim.pack(fill="x", pady=2)
+            tk.Label(row_fim, text="Desbloquear em:", bg=c["card"], fg=c["text"],
+                     font=("Segoe UI", 9), width=14, anchor="w").pack(side="left")
+            v_fim_data = tk.StringVar(value="")
+            v_fim_hora = tk.StringVar(value="08:00")
+            ttk.Entry(row_fim, textvariable=v_fim_data, width=12).pack(side="left", padx=(0, 4))
+            tk.Label(row_fim, text="às", bg=c["card"], fg=c["text"],
+                     font=("Segoe UI", 9)).pack(side="left", padx=2)
+            ttk.Entry(row_fim, textvariable=v_fim_hora, width=7).pack(side="left")
+
+            tk.Label(campos_fer, text="Formato: DD/MM/AAAA  •  HH:MM",
+                     bg=c["card"], fg="#888888", font=("Segoe UI", 8)).pack(anchor="w", pady=(4, 0))
+
+            # ── Botões ──────────────────────────────────────────────────
+            btn_row = tk.Frame(dlg, bg=c["card"])
+            btn_row.pack(fill="x", padx=20, pady=12)
+
+            def _confirmar():
+                tipo = tipo_var.get()
+                if tipo == "demissao":
+                    dlg.destroy()
+                    if not messagebox.askyesno("Confirmar demissão",
+                            f"Bloquear AGORA o usuário {nm}?\n\nEsta ação não tem retorno automático."):
+                        return
+                    def _do():
+                        try:
+                            self._ms_set_account_enabled(u["id"], False)
+                            u["accountEnabled"] = False
+                            self.root.after(0, _refresh_tree)
+                            self.root.after(0, lambda: messagebox.showinfo(
+                                "Microsoft", f"Usuário {nm} bloqueado (demissão)."))
+                        except Exception as ex:
+                            self.root.after(0, lambda: messagebox.showerror("Erro", str(ex)))
+                    _thr.Thread(target=_do, daemon=True).start()
+
+                else:  # ferias
+                    # validar datas
+                    def _parse_dt(data_str, hora_str, label):
+                        try:
+                            return datetime.strptime(f"{data_str.strip()} {hora_str.strip()}",
+                                                     "%d/%m/%Y %H:%M")
+                        except ValueError:
+                            messagebox.showerror("Data inválida",
+                                f"Data/hora de '{label}' inválida.\nUse DD/MM/AAAA e HH:MM.",
+                                parent=dlg)
+                            return None
+
+                    dt_ini = _parse_dt(v_ini_data.get(), v_ini_hora.get(), "bloquear")
+                    if dt_ini is None: return
+                    dt_fim_str = v_fim_data.get().strip()
+                    dt_fim = None
+                    if dt_fim_str:
+                        dt_fim = _parse_dt(dt_fim_str, v_fim_hora.get(), "desbloquear")
+                        if dt_fim is None: return
+                        if dt_fim <= dt_ini:
+                            messagebox.showerror("Datas inválidas",
+                                "A data de desbloqueio deve ser posterior à de bloqueio.",
+                                parent=dlg)
+                            return
+
+                    agora = datetime.now()
+                    # Se o início já passou, bloquear imediatamente
+                    bloquear_agora = dt_ini <= agora
+
+                    # Montar resumo para confirmação
+                    ini_fmt = dt_ini.strftime("%d/%m/%Y às %H:%M")
+                    fim_fmt = dt_fim.strftime("%d/%m/%Y às %H:%M") if dt_fim else "não definido"
+                    msg_conf = (f"Confirmar bloqueio por férias/ausência?\n\n"
+                                f"Usuário: {nm}\n"
+                                f"Bloquear em: {ini_fmt}"
+                                + (" (agora)" if bloquear_agora else "")
+                                + f"\nDesbloquear em: {fim_fmt}")
+                    if not messagebox.askyesno("Confirmar férias/ausência", msg_conf, parent=dlg):
+                        return
+
+                    dlg.destroy()
+
+                    def _agendar():
+                        try:
+                            # Se início já passou, executa bloqueio imediato
+                            if bloquear_agora:
+                                self._ms_set_account_enabled(u["id"], False)
+                                u["accountEnabled"] = False
+                                self.root.after(0, _refresh_tree)
+                            else:
+                                # agenda bloqueio futuro
+                                self._ms_bloqueios.append({
+                                    "user_id": u["id"],
+                                    "nome": nm,
+                                    "acao": "bloquear",
+                                    "dt": dt_ini.isoformat(),
+                                    "tipo": "ferias",
+                                })
+
+                            # agenda desbloqueio
+                            if dt_fim:
+                                self._ms_bloqueios.append({
+                                    "user_id": u["id"],
+                                    "nome": nm,
+                                    "acao": "desbloquear",
+                                    "dt": dt_fim.isoformat(),
+                                    "tipo": "ferias",
+                                })
+
+                            self._ms_save_bloqueios()
+                            self.root.after(0, self._ms_start_bloqueios_monitor)
+
+                            ini_fmt2 = dt_ini.strftime("%d/%m/%Y às %H:%M")
+                            fim_fmt2 = dt_fim.strftime("%d/%m/%Y às %H:%M") if dt_fim else "não definido"
+                            msg_ok = (f"Bloqueio por férias/ausência agendado!\n\n"
+                                      f"Usuário: {nm}\n"
+                                      f"Bloquear: {ini_fmt2}"
+                                      + (" ✓ executado agora" if bloquear_agora else "")
+                                      + f"\nDesbloquear: {fim_fmt2}")
+                            self.root.after(0, lambda m=msg_ok: messagebox.showinfo("Microsoft", m))
+                        except Exception as ex:
+                            self.root.after(0, lambda e=str(ex): messagebox.showerror("Erro", e))
+                    _thr.Thread(target=_agendar, daemon=True).start()
+
+            tk.Button(btn_row, text="Confirmar", command=_confirmar,
+                      bg="#C0392B", fg="white", activebackground="#922B21",
+                      activeforeground="white", relief="flat", cursor="hand2",
+                      font=("Segoe UI", 9, "bold"), padx=12, pady=4).pack(side="left", padx=(0, 8))
+            tk.Button(btn_row, text="Cancelar", command=dlg.destroy,
+                      bg="#444444", fg="white", activebackground="#222222",
+                      activeforeground="white", relief="flat", cursor="hand2",
+                      font=("Segoe UI", 9), padx=12, pady=4).pack(side="left")
 
         def _resetar_senha():
             u = _get_sel()
