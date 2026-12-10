@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.89"
+APP_VERSION = "8.90"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -149,8 +149,15 @@ BUSINESS_SECONDS_PER_DAY = 28_800
 
 
 def app_dir() -> Path:
+    # Dados persistentes sempre em %APPDATA%\UmbrelaAnalytics (sobrevive a atualizações)
+    data_dir = Path(os.environ.get("APPDATA", Path.home())) / "UmbrelaAnalytics"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir
+
+
+def app_res_dir() -> Path:
+    # Recursos bundled (ícone, logo) ficam junto ao executável ou ao .py
     if getattr(sys, "frozen", False):
-        # Em --onefile o PyInstaller extrai para sys._MEIPASS; recursos bundled ficam lá
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass and (Path(meipass) / LOGO_FILE).exists():
             return Path(meipass)
@@ -178,7 +185,7 @@ class MacroLockAnalyzerApp:
         self.root.state("zoomed")
 
         # Ícone da janela (taskbar + título)
-        _ico = app_dir() / "logo_umbrela_analytics.ico"
+        _ico = app_res_dir() / "logo_umbrela_analytics.ico"
         if not _ico.exists():
             _ico = Path(__file__).parent / "logo_umbrela_analytics.ico"
         try:
@@ -395,7 +402,7 @@ class MacroLockAnalyzerApp:
     def _load_logo(self, max_w=330):
         """Carrega a logo PNG (subsample simples para header)."""
         try:
-            logo_path = app_dir() / LOGO_FILE
+            logo_path = app_res_dir() / LOGO_FILE
             if logo_path.exists():
                 img = tk.PhotoImage(file=str(logo_path))
                 if img.width() > max_w:
@@ -412,7 +419,7 @@ class MacroLockAnalyzerApp:
         """Carrega a logo em alta definição usando PIL para redimensionar."""
         try:
             from PIL import Image, ImageTk
-            logo_path = app_dir() / LOGO_FILE
+            logo_path = app_res_dir() / LOGO_FILE
             if logo_path.exists():
                 pil_img = Image.open(str(logo_path))
                 orig_w, orig_h = pil_img.size
@@ -2119,8 +2126,14 @@ class MacroLockAnalyzerApp:
         cid = self._ms_client_id.get().strip()
         usr = self._ms_email.get().strip()
         pwd = self._ms_password.get()
-        if not (tid and cid and usr and pwd):
-            raise ValueError("Preencha E-mail e Senha.")
+        faltando = []
+        if not tid: faltando.append("Tenant ID")
+        if not cid: faltando.append("Client ID")
+        if not usr: faltando.append("E-mail")
+        if not pwd: faltando.append("Senha")
+        if faltando:
+            raise ValueError(f"Preencha os campos obrigatórios: {', '.join(faltando)}.\n\n"
+                             f"Tenant ID e Client ID ficam em 'Configuração avançada ▶'.")
         url = f"https://login.microsoftonline.com/{tid}/oauth2/v2.0/token"
         sec = self._ms_client_secret.get().strip()
         body = {"grant_type": "password", "client_id": cid,
