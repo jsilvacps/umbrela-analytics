@@ -106,6 +106,6 @@ if (-not $GhExists) {
         Write-Host "Release v$AppVersion publicada no GitHub!" -ForegroundColor Green
     } else {
         Write-Host "AVISO: Falha ao publicar release. Rode manualmente:" -ForegroundColor Yellow
-        Write-Host "  gh release create v$AppVersion `"$SetupFile`" --title `"v$AppVersion`"" -ForegroundColor Gray
+        Write-Host "  gh release create v$AppVersion $SetupFile --title v$AppVersion" -ForegroundColor Gray
     }
 }
