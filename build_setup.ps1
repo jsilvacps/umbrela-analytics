@@ -87,25 +87,20 @@ Write-Host ""
 Write-Host "FINALIZADO COM SUCESSO!" -ForegroundColor Green
 Write-Host "Setup gerado em: $Projeto\$SetupFile" -ForegroundColor Cyan
 
-# ── Publicar release no GitHub ────────────────────────────────────────────────
+# Publicar release no GitHub
 Write-Host ""
 Write-Host "Publicando release v$AppVersion no GitHub..." -ForegroundColor Yellow
 
 $GhExists = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $GhExists) {
-    Write-Host "AVISO: 'gh' nao encontrado. Instale o GitHub CLI para publicar releases automaticamente." -ForegroundColor Yellow
+    Write-Host "AVISO: gh nao encontrado. Instale o GitHub CLI para publicar releases automaticamente." -ForegroundColor Yellow
 } else {
-    # Remove release anterior com a mesma tag se existir
     gh release delete "v$AppVersion" --yes 2>$null
-
-    gh release create "v$AppVersion" "$SetupFile" `
-        --title "v$AppVersion" `
-        --notes "Release v$AppVersion — gerada automaticamente pelo build_setup.ps1"
-
+    $Notes = "Release v$AppVersion gerada automaticamente pelo build_setup.ps1"
+    gh release create "v$AppVersion" "$SetupFile" --title "v$AppVersion" --notes "$Notes"
     if ($LASTEXITCODE -eq 0) {
         Write-Host "Release v$AppVersion publicada no GitHub!" -ForegroundColor Green
     } else {
-        Write-Host "AVISO: Falha ao publicar release. Rode manualmente:" -ForegroundColor Yellow
-        Write-Host "  gh release create v$AppVersion $SetupFile --title v$AppVersion" -ForegroundColor Gray
+        Write-Host "AVISO: Falha ao publicar release no GitHub." -ForegroundColor Yellow
     }
 }
