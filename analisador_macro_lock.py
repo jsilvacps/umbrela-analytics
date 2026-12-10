@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.91"
+APP_VERSION = "8.92"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -2342,15 +2342,58 @@ class MacroLockAnalyzerApp:
         tk.Label(dlg, text="Presença Teams",
                  bg=c["bg"], fg=c["fg"], font=("Segoe UI", 13, "bold")).pack(pady=(14, 2))
         tk.Label(dlg, text="Monitor em tempo real e relatório histórico de presença",
-                 bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9)).pack(pady=(0, 8))
+                 bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9)).pack(pady=(0, 4))
 
-        # Notebook (abas)
-        nb = ttk.Notebook(dlg)
-        nb.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        # ── Abas manuais (evita fundo preto do ttk.Notebook no Windows) ────
+        TAB_BG      = "#0D1830"
+        TAB_ACT_BG  = "#1E3A5F"
+        TAB_FG      = "#9CA3AF"
+        TAB_ACT_FG  = "#FFFFFF"
 
-        # ── ABA 1: Presença Atual ────────────────────────────────────────────
-        tab_atual = tk.Frame(nb, bg=c["bg"])
-        nb.add(tab_atual, text="  Presença Atual  ")
+        tab_bar = tk.Frame(dlg, bg=c["bg"])
+        tab_bar.pack(fill="x", padx=16, pady=(0, 0))
+
+        content_area = tk.Frame(dlg, bg=c["bg"], bd=0)
+        content_area.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+
+        tab_atual  = tk.Frame(content_area, bg=c["bg"])
+        tab_rel    = tk.Frame(content_area, bg=c["bg"])
+
+        btn_tab_at  = None
+        btn_tab_rel = None
+
+        def _show_tab(tab):
+            tab_atual.pack_forget()
+            tab_rel.pack_forget()
+            tab.pack(fill="both", expand=True)
+            if tab is tab_atual:
+                btn_tab_at.configure(bg=TAB_ACT_BG,  fg=TAB_ACT_FG)
+                btn_tab_rel.configure(bg=TAB_BG, fg=TAB_FG)
+            else:
+                btn_tab_at.configure(bg=TAB_BG,  fg=TAB_FG)
+                btn_tab_rel.configure(bg=TAB_ACT_BG, fg=TAB_ACT_FG)
+
+        btn_tab_at  = tk.Button(tab_bar, text="  Presença Atual  ",
+                                bg=TAB_ACT_BG, fg=TAB_ACT_FG,
+                                activebackground=TAB_ACT_BG, activeforeground=TAB_ACT_FG,
+                                relief="flat", font=("Segoe UI", 9, "bold"),
+                                cursor="hand2", padx=8, pady=5,
+                                command=lambda: _show_tab(tab_atual))
+        btn_tab_at.pack(side="left", padx=(0, 2))
+
+        btn_tab_rel = tk.Button(tab_bar, text="  Relatório  ",
+                                bg=TAB_BG, fg=TAB_FG,
+                                activebackground=TAB_ACT_BG, activeforeground=TAB_ACT_FG,
+                                relief="flat", font=("Segoe UI", 9),
+                                cursor="hand2", padx=8, pady=5,
+                                command=lambda: _show_tab(tab_rel))
+        btn_tab_rel.pack(side="left", padx=(0, 2))
+
+        sep = tk.Frame(dlg, bg="#1E3A5F", height=2)
+        sep.pack(fill="x", padx=16)
+
+        # Mostra aba atual por padrão
+        tab_atual.pack(fill="both", expand=True)
 
         info_lbl = tk.Label(tab_atual, text="Carregando...",
                             bg=c["bg"], fg=c["muted"], font=("Segoe UI", 9))
@@ -2438,8 +2481,6 @@ class MacroLockAnalyzerApp:
         tk.Button(btn_row_at, text="Atualizar", command=_carregar_atual, **btn_cfg2).pack(side="left", padx=4)
 
         # ── ABA 2: Relatório ────────────────────────────────────────────────
-        tab_rel = tk.Frame(nb, bg=c["bg"])
-        nb.add(tab_rel, text="  Relatório  ")
 
         # Filtros
         flt = tk.Frame(tab_rel, bg=c["bg"])
