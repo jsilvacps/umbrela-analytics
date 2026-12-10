@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Umbrela Analytics"
-APP_VERSION = "8.88"
+APP_VERSION = "8.89"
 GITHUB_REPO = "jsilvacps/umbrela-analytics"   # repositório público de releases
 DEFAULT_EXCLUDE = "OFFLINE, [LOCK.OFFLINE], [LOCK.LOGIN], LOGIN, LOGOUT"
 LOGO_FILE = "logo_umbrela_analytics.png"
@@ -224,6 +224,11 @@ class MacroLockAnalyzerApp:
         self._ms_bloqueios: list = []
         self._ms_bloqueios_after_id = None
         self._ms_load_bloqueios()
+        # Monitor de presença Teams
+        self._ms_presence_db   = app_dir() / "ms_presence.db"
+        self._ms_presence_after_id = None
+        self._ms_presence_conn = None
+        self._ms_init_presence_db()
         self.output_path = tk.StringVar(value=r"C:\Users\TI\Desktop\indicadores")
         self.output_filename = tk.StringVar(value="")
         # Controle de Horário
@@ -2224,6 +2229,307 @@ class MacroLockAnalyzerApp:
         else:
             self._ms_bloqueios_after_id = None
 
+    # ── Monitor de Presença Teams ─────────────────────────────────────────────
+
+    def _ms_init_presence_db(self):
+        import duckdb as _ddb
+        try:
+            con = _ddb.connect(str(self._ms_presence_db))
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS presence_log (
+                    ts          TIMESTAMP,
+                    user_id     VARCHAR,
+                    display_name VARCHAR,
+                    status      VARCHAR
+                )
+            """)
+            con.close()
+        except Exception:
+            pass
+
+    def _ms_start_presence_monitor(self):
+        if self._ms_presence_after_id:
+            return
+        self._ms_presence_tick()
+
+    def _ms_presence_tick(self):
+        def _fetch():
+            try:
+                ids = [u["id"] for u in self._ms_users if u.get("id")]
+                if not ids:
+                    return
+                # Graph API suporta até 650 ids por chamada
+                presences = []
+                chunk_size = 650
+                for i in range(0, len(ids), chunk_size):
+                    chunk = ids[i:i+chunk_size]
+                    resp = self._ms_graph("POST", "/communications/getPresencesByUserId",
+                                          json={"ids": chunk})
+                    presences.extend(resp.get("value", []))
+
+                ts = datetime.now().replace(second=0, microsecond=0)
+                id_to_name = {u["id"]: u.get("displayName", u["id"]) for u in self._ms_users}
+
+                import duckdb as _ddb
+                con = _ddb.connect(str(self._ms_presence_db))
+                for p in presences:
+                    uid    = p.get("id", "")
+                    avail  = p.get("availability", "Unknown")
+                    nome   = id_to_name.get(uid, uid)
+                    # Só grava se mudou desde o último registro desse usuário
+                    last = con.execute(
+                        "SELECT status FROM presence_log WHERE user_id=? ORDER BY ts DESC LIMIT 1",
+                        [uid]
+                    ).fetchone()
+                    if last is None or last[0] != avail:
+                        con.execute(
+                            "INSERT INTO presence_log VALUES (?,?,?,?)",
+                            [ts, uid, nome, avail]
+                        )
+                con.close()
+            except Exception:
+                pass
+
+        threading.Thread(target=_fetch, daemon=True).start()
+        self._ms_presence_after_id = self.root.after(240_000, self._ms_presence_tick)  # 4 min
+
+    def _ms_stop_presence_monitor(self):
+        if self._ms_presence_after_id:
+            self.root.after_cancel(self._ms_presence_after_id)
+            self._ms_presence_after_id = None
+
+    def _ms_show_presence_report(self):
+        import duckdb as _ddb
+        from datetime import timedelta
+        c = self.COLORS
+
+        if not self._ms_users:
+            messagebox.showwarning("Microsoft", "Conecte-se primeiro.")
+            return
+
+        # Verifica se há dados
+        try:
+            con = _ddb.connect(str(self._ms_presence_db), read_only=True)
+            total = con.execute("SELECT COUNT(*) FROM presence_log").fetchone()[0]
+            con.close()
+        except Exception:
+            total = 0
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Relatório de Presença Teams")
+        dlg.configure(bg=c["bg"])
+        dlg.geometry("900x620")
+        dlg.grab_set()
+
+        # Cabeçalho
+        tk.Label(dlg, text="Relatório de Presença / Ausência — Teams",
+                 bg=c["bg"], fg=c["fg"], font=("Segoe UI", 13, "bold")).pack(pady=(16, 4))
+
+        if total == 0:
+            tk.Label(dlg,
+                     text="Ainda não há dados. O monitor coleta presença a cada 4 min enquanto conectado.\n"
+                          "Aguarde alguns minutos e tente novamente.",
+                     bg=c["bg"], fg=c["muted"], font=("Segoe UI", 10), justify="center").pack(pady=40)
+            ttk.Button(dlg, text="Fechar", command=dlg.destroy).pack()
+            return
+
+        # Filtros
+        flt = tk.Frame(dlg, bg=c["bg"])
+        flt.pack(fill="x", padx=20, pady=(0, 10))
+
+        tk.Label(flt, text="Usuário:", bg=c["bg"], fg=c["muted"],
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w", padx=(0, 6))
+        nomes = sorted({u.get("displayName", "") for u in self._ms_users if u.get("displayName")})
+        v_user = tk.StringVar(value="(Todos)")
+        cb_user = ttk.Combobox(flt, textvariable=v_user, values=["(Todos)"] + nomes,
+                                state="readonly", width=36)
+        cb_user.grid(row=0, column=1, sticky="w", padx=(0, 20))
+
+        hoje = datetime.now()
+        tk.Label(flt, text="De:", bg=c["bg"], fg=c["muted"],
+                 font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w", padx=(0, 4))
+        v_de = tk.StringVar(value=(hoje - timedelta(days=7)).strftime("%d/%m/%Y"))
+        ttk.Entry(flt, textvariable=v_de, width=12).grid(row=0, column=3, padx=(0, 12))
+
+        tk.Label(flt, text="Até:", bg=c["bg"], fg=c["muted"],
+                 font=("Segoe UI", 9)).grid(row=0, column=4, sticky="w", padx=(0, 4))
+        v_ate = tk.StringVar(value=hoje.strftime("%d/%m/%Y"))
+        ttk.Entry(flt, textvariable=v_ate, width=12).grid(row=0, column=5, padx=(0, 16))
+
+        tk.Label(flt, text="Status:", bg=c["bg"], fg=c["muted"],
+                 font=("Segoe UI", 9)).grid(row=0, column=6, sticky="w", padx=(0, 4))
+        STATUS_OPTS = ["Away", "BeRightBack", "Offline", "Available", "Busy",
+                       "DoNotDisturb", "(Todos)"]
+        v_status = tk.StringVar(value="Away")
+        ttk.Combobox(flt, textvariable=v_status, values=STATUS_OPTS,
+                     state="readonly", width=14).grid(row=0, column=7, padx=(0, 12))
+
+        # Resultado
+        res_frame = tk.Frame(dlg, bg=c["bg"])
+        res_frame.pack(fill="both", expand=True, padx=20, pady=(0, 4))
+
+        cols = ("Usuário", "Data", "Hora Início", "Hora Fim", "Duração")
+        tree = ttk.Treeview(res_frame, columns=cols, show="headings", height=16)
+        vsb  = ttk.Scrollbar(res_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        tree.pack(fill="both", expand=True)
+        for col, w in zip(cols, [220, 100, 90, 90, 90]):
+            tree.heading(col, text=col)
+            tree.column(col, width=w, minwidth=60)
+        tree.tag_configure("away",  foreground="#FDE68A")
+        tree.tag_configure("total", foreground="#6EE7B7", font=("Segoe UI", 9, "bold"))
+
+        summary_lbl = tk.Label(dlg, text="", bg=c["bg"], fg=c["muted"],
+                                font=("Segoe UI", 9))
+        summary_lbl.pack(pady=(0, 4))
+
+        def _gerar():
+            try:
+                dt_de  = datetime.strptime(v_de.get().strip(),  "%d/%m/%Y")
+                dt_ate = datetime.strptime(v_ate.get().strip(), "%d/%m/%Y") + timedelta(days=1)
+            except ValueError:
+                messagebox.showerror("Erro", "Datas inválidas. Use DD/MM/AAAA.", parent=dlg)
+                return
+
+            tree.delete(*tree.get_children())
+            summary_lbl.configure(text="Carregando...")
+
+            def _query():
+                try:
+                    con = _ddb.connect(str(self._ms_presence_db), read_only=True)
+                    sql_user = "" if v_user.get() == "(Todos)" else "AND display_name = ?"
+                    sql_stat = "" if v_status.get() == "(Todos)" else "AND status = ?"
+                    params: list = [dt_de, dt_ate]
+                    if v_user.get() != "(Todos)":
+                        params.append(v_user.get())
+                    if v_status.get() != "(Todos)":
+                        params.append(v_status.get())
+                    rows = con.execute(
+                        f"SELECT user_id, display_name, ts, status "
+                        f"FROM presence_log "
+                        f"WHERE ts >= ? AND ts < ? {sql_user} {sql_stat} "
+                        f"ORDER BY display_name, ts",
+                        params
+                    ).fetchall()
+                    con.close()
+
+                    # Monta intervalos: cada linha é um evento de mudança de status.
+                    # Intervalo = de ts[i] até ts[i+1] (mesmo usuário).
+                    intervals = []
+                    # Agrupa por user_id sem filtro de status para calcular fim do intervalo
+                    con2 = _ddb.connect(str(self._ms_presence_db), read_only=True)
+                    p2: list = [dt_de, dt_ate]
+                    if v_user.get() != "(Todos)":
+                        p2.append(v_user.get())
+                    all_rows = con2.execute(
+                        f"SELECT user_id, display_name, ts, status "
+                        f"FROM presence_log "
+                        f"WHERE ts >= ? AND ts < ? "
+                        f"{'AND display_name = ?' if v_user.get() != '(Todos)' else ''} "
+                        f"ORDER BY display_name, ts",
+                        p2
+                    ).fetchall()
+                    con2.close()
+
+                    # Indexa all_rows por user_id para busca rápida de próximo evento
+                    from collections import defaultdict
+                    by_user: dict = defaultdict(list)
+                    for r in all_rows:
+                        by_user[r[0]].append(r)
+
+                    target_status = v_status.get()
+                    for uid, evts in by_user.items():
+                        for idx, evt in enumerate(evts):
+                            uid2, nome2, ts_ini, st = evt
+                            if target_status != "(Todos)" and st != target_status:
+                                continue
+                            # Fim = próximo evento desse usuário ou "em andamento"
+                            if idx + 1 < len(evts):
+                                ts_fim = evts[idx + 1][2]
+                            else:
+                                ts_fim = None
+                            intervals.append((nome2, ts_ini, ts_fim, st))
+
+                    # Ordena por nome, ts_ini
+                    intervals.sort(key=lambda x: (x[0], x[1]))
+
+                    total_seg = 0
+                    rows_ui = []
+                    for nome2, ts_ini, ts_fim, st in intervals:
+                        data_str  = ts_ini.strftime("%d/%m/%Y")
+                        ini_str   = ts_ini.strftime("%H:%M")
+                        if ts_fim:
+                            fim_str = ts_fim.strftime("%H:%M")
+                            dur_sec = int((ts_fim - ts_ini).total_seconds())
+                        else:
+                            fim_str = "em andamento"
+                            dur_sec = int((datetime.now() - ts_ini).total_seconds())
+                        total_seg += dur_sec
+                        h, rem = divmod(dur_sec, 3600)
+                        m2, _  = divmod(rem, 60)
+                        dur_str = f"{h:02d}h{m2:02d}m"
+                        rows_ui.append((nome2, data_str, ini_str, fim_str, dur_str))
+
+                    h_tot, rem = divmod(total_seg, 3600)
+                    m_tot, _   = divmod(rem, 60)
+                    resumo = (f"{len(rows_ui)} intervalo(s) encontrado(s) — "
+                              f"Total: {h_tot:02d}h{m_tot:02d}m")
+
+                    def _update():
+                        tree.delete(*tree.get_children())
+                        for r in rows_ui:
+                            tree.insert("", "end", values=r, tags=("away",))
+                        summary_lbl.configure(text=resumo)
+
+                    self.root.after(0, _update)
+                except Exception as ex:
+                    self.root.after(0, lambda e=str(ex): summary_lbl.configure(
+                        text=f"Erro: {e}", fg="#FCA5A5"))
+
+            threading.Thread(target=_query, daemon=True).start()
+
+        def _exportar():
+            if not tree.get_children():
+                return
+            import xlsxwriter as _xl
+            from tkinter import filedialog as _fd
+            path = _fd.asksaveasfilename(
+                defaultextension=".xlsx",
+                filetypes=[("Excel", "*.xlsx")],
+                initialfile=f"presenca_teams_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                parent=dlg
+            )
+            if not path:
+                return
+            wb = _xl.Workbook(path)
+            ws = wb.add_worksheet("Presenca")
+            hdr_fmt = wb.add_format({"bold": True, "bg_color": "#1E3A5F",
+                                     "font_color": "white", "border": 1})
+            cell_fmt = wb.add_format({"border": 1})
+            headers = ["Usuário", "Data", "Hora Início", "Hora Fim", "Duração"]
+            for ci, h in enumerate(headers):
+                ws.write(0, ci, h, hdr_fmt)
+            for ri, iid in enumerate(tree.get_children(), 1):
+                for ci, v in enumerate(tree.item(iid)["values"]):
+                    ws.write(ri, ci, v, cell_fmt)
+            ws.set_column(0, 0, 32)
+            ws.set_column(1, 4, 14)
+            wb.close()
+            messagebox.showinfo("Exportado", f"Arquivo salvo em:\n{path}", parent=dlg)
+
+        # Botões
+        btn_row = tk.Frame(dlg, bg=c["bg"])
+        btn_row.pack(pady=(0, 14))
+        btn_cfg2 = {"bg": "#1E3A5F", "fg": "white", "activebackground": "#2E5A8F",
+                    "activeforeground": "white", "relief": "flat", "cursor": "hand2",
+                    "font": ("Segoe UI", 9), "padx": 12, "pady": 5}
+        tk.Button(btn_row, text="Gerar Relatório", command=_gerar, **btn_cfg2).pack(side="left", padx=4)
+        tk.Button(btn_row, text="Exportar Excel",  command=_exportar, **btn_cfg2).pack(side="left", padx=4)
+        ttk.Button(btn_row, text="Fechar", command=dlg.destroy).pack(side="left", padx=4)
+
+        _gerar()  # já gera ao abrir
+
     def _ms_reset_password(self, user_id: str, new_password: str, force_change: bool = True):
         self._ms_graph("PATCH", f"/users/{user_id}", json={
             "passwordProfile": {"password": new_password, "forceChangePasswordNextSignIn": force_change}
@@ -2341,6 +2647,7 @@ class MacroLockAnalyzerApp:
                         text=f"● Conectado — {len(users)} usuário(s)", fg="#6EE7B7"))
                     self.root.after(0, _refresh_tree)
                     self.root.after(0, self._ms_start_bloqueios_monitor)
+                    self.root.after(0, self._ms_start_presence_monitor)
                 except Exception as ex:
                     _msg = str(ex) or repr(ex)
                     self.root.after(0, lambda m=_msg: (
@@ -3067,6 +3374,8 @@ class MacroLockAnalyzerApp:
         tk.Button(act_row, text="Bloquear / Desbloquear", command=_bloquear, **btn_cfg).pack(side="left", padx=(0, 6))
         tk.Button(act_row, text="Redefinir Senha", command=_resetar_senha, **btn_cfg).pack(side="left", padx=(0, 6))
         tk.Button(act_row, text="Licencas", command=_gerenciar_licencas, **btn_cfg).pack(side="left", padx=(0, 6))
+        tk.Button(act_row, text="Presenca Teams", command=self._ms_show_presence_report,
+                  **{**btn_cfg, "bg": "#1A4A2E", "activebackground": "#2A6A3E"}).pack(side="left", padx=(0, 6))
         tk.Button(act_row, text="Atualizar", command=lambda: _thr.Thread(target=lambda: (
             setattr(self, "_ms_users", self._ms_list_users()),
             self.root.after(0, _refresh_tree)
